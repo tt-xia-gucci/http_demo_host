@@ -1,0 +1,54 @@
+HP ranking feature contract (2026-12-02)
+======================================
+
+Reference: old_code/4_train_and_predict/hp_2_ranking/prepare_keras_multilabel_matrix.py
+and keras_multilabel_recall.py. The final matrix, rather than upstream feature
+tables, defines the feature set.
+
+The user explicitly retired class_group and sub_class because neither is
+available in current DMS feature_trade/feature_product. No other source feature
+may silently disappear during preparation: normalize_hp_trade validates columns.
+
+HP item fields (current order counts and accumulated history counts):
+trade_source, category, color, department_description, sub_department,
+department_group, class, sub_class_group, function, line, top_material,
+typology, season, year, is_workday, is_holiday, province_when_purchase,
+city_when_purchase.
+
+Current-order customer fields:
+source, receive_mail, province, city, birthmonth, gender, ifbirthmonth,
+ifbirthnextmonth. ifbirthnextmonth also has historical counts.
+is_major_festivals is still generated when available but removed before fitting,
+as in the old training script.
+
+feature_trade.trade_typology remains sourced from ec_sales_net.typology_group_desc
+(transaction-side typology previously selected by the user). HP preparation copies
+it into typology, producing typology_list_* and history_typology_* model keys.
+It does not substitute current product_typology. This is a ranking-local alias;
+the persisted common feature tables are not renamed. An existing typology column
+is accepted for legacy input compatibility when trade_typology is unavailable.
+
+Tags do not enter the HP feature maps in either native Spark or legacy/Pandas
+preparation paths. HP never reads product_hot_tags or produces training_hp_tags;
+the four HP dataset tables are input, labels, features and samples. New dataset
+history contains only those four locations. Old batches fail the changed code
+identity check. PDP feature construction and training_pdp_tags are unchanged.
+
+cleanup_training_tables.py now retires the old training_hp_tags registration.
+It first requires a successful HP batch with the new four-table history layout;
+deletion is still disabled by default and never deletes OSS/history/model files.
+
+Prediction is intentionally unchanged at the user's request. Before using a new
+model with prediction, separately align its typology feature names: the current
+prediction builder still emits trade_typology_* names. Extra predicted tag keys
+will be ignored by matrix alignment for a newly trained model without tag columns.
+
+Sync ranking_model_training/helps.py and
+ranking_model_training/multilabel_model/prepare_training_dataset/steps.py together.
+Refresh imported training modules, leave HP_REUSE_BATCH_ID empty, rebuild the HP
+training dataset and train/register a new model. Previously registered models
+and previously exported training matrices are unchanged.
+
+Local regression executes the original old matrix assignments on synthetic
+input and compares the generated scalar maps, excluding the two retired fields
+and the festival columns removed by both fit paths. Real Spark checks require DMS.

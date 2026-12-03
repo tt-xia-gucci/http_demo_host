@@ -1,0 +1,51 @@
+Business-date source cutoff
+===========================
+
+run_date uses yyyyMMdd. Source data includes that calendar day in the Spark
+session timezone (the existing deployment uses Asia/Shanghai). Filtering occurs
+before selecting the latest business-key row, transaction aggregation, burst
+customer detection and login selection. Output update_date remains execution time.
+
+Source                                  Cutoff field
+gdh_data_sources.ads_baozun_member        upload_time
+gdh_data_sources.ads_baozun_product       upload_time
+gdh_data_sources.ads_baozun_inventory     upload_time
+project ec_sales_net                    day_date AND transaction_time
+project baozun_ip_merged                 ip_time (Login and Transaction)
+configured product typology source       day_date (normalized to Day)
+
+Each date must be <= run_date. Dates, timestamps, yyyyMMdd, yyyy-MM-dd and
+yyyy/MM/dd strings are supported; null/unparseable cutoff dates are excluded.
+Missing required date columns stop execution instead of reading the full source.
+The filters are lazy; logging them adds no count/collect actions.
+
+Product/member/inventory snapshots still choose the latest eligible upload day
+per business key using the existing deterministic same-day tie rule. This change
+does not add intermediate business tables or modify source tables.
+
+The first_on_board cumulative ledger retains future observations for future
+runs. Feature construction and new-product flags only consume first_seen_date
+<= run_date. An earlier backfill observation can correct a later first-seen date.
+
+Undated inputs (confirmed by the user to have no known date fields):
+feature_store.product_basic; gdh_data_sources.ads_lu_style;
+PDP rule summary/category/sub-department/price-range/blacklist;
+ads_baozun_pdp_rule_view_purchase_matrix_rule;
+view_purchase_cate_name_matrix; new_product_list_manual.
+These continue to supply their current contents as configuration/dimensions.
+Strict historical reconstruction of these inputs requires dated versions or
+saved snapshots. Filtering other sources cannot reconstruct overwritten history.
+
+Deployment/validation:
+1. Synchronize common_features/helpers.py and member_features/steps.py,
+   product_features/steps.py, transaction_features/steps.py together.
+2. Refresh imported modules or restart the idle notebook kernel so an old helper
+   signature is not mixed with new callers.
+3. Optional synthetic Spark check, requiring an existing spark session:
+   exec(open('/Workspace/code/product_recommendation/scripts/test_source_cutoff_spark.py').read())
+   Only temporary views are created and then removed; no business tables change.
+4. Rebuild common_features in member -> product -> transaction -> other order
+   with the SAME run_date, then rerun downstream tasks using those outputs.
+   Previously generated feature/training tables and registered models are not
+   retroactively changed. Retrain models if their training input must obey the
+   new cutoff; old model weights may already reflect later data.

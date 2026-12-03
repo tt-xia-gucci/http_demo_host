@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Product Recommendation · 数据血缘地图</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --ink: #172033;
+      --muted: #647087;
+      --line: #dfe5ef;
+      --source: #5664d2;
+      --process: #168a7a;
+      --feature: #bf6b22;
+      --recall: #8b55c5;
+      --training: #2f78a8;
+      --prediction: #cd4762;
+      --unused: #8a93a5;
+      --warn: #a76608;
+      --danger: #b52d3d;
+      --good: #12755f;
+      --shadow: 0 10px 30px rgba(31, 42, 68, .08);
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 14px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .shell { max-width: 1680px; margin: 0 auto; padding: 24px; }
+    .hero {
+      position: relative;
+      overflow: hidden;
+      padding: 32px;
+      border-radius: 22px;
+      color: #fff;
+      background: linear-gradient(125deg, #172a51 0%, #2e4b84 52%, #146f70 100%);
+      box-shadow: var(--shadow);
+    }
+    .hero:after {
+      content: "";
+      position: absolute; right: -120px; top: -160px;
+      width: 440px; height: 440px; border-radius: 50%;
+      border: 70px solid rgba(255,255,255,.06);
+    }
+    .hero h1 { margin: 0 0 8px; font-size: clamp(26px, 4vw, 42px); letter-spacing: -.03em; }
+    .hero p { margin: 0; max-width: 900px; color: rgba(255,255,255,.82); font-size: 15px; }
+    .stats { display: grid; grid-template-columns: repeat(5, minmax(120px, 1fr)); gap: 12px; margin-top: 24px; position: relative; z-index: 1; }
+    .stat { padding: 14px 16px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.17); border-radius: 12px; backdrop-filter: blur(8px); }
+    .stat strong { display: block; font-size: 24px; }
+    .stat span { color: rgba(255,255,255,.75); font-size: 12px; }
+    .note { margin-top: 16px; padding: 12px 14px; border-left: 3px solid #7ee2d4; background: rgba(255,255,255,.08); border-radius: 8px; position: relative; z-index: 1; }
+    .tabs { position: sticky; top: 0; z-index: 20; display: flex; gap: 6px; margin: 18px 0; padding: 8px; overflow-x: auto; background: rgba(245,247,251,.92); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(14px); }
+    .tab { border: 0; background: transparent; color: var(--muted); padding: 9px 14px; border-radius: 9px; white-space: nowrap; }
+    .tab.active { background: var(--ink); color: white; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+    .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 20px 22px; border-bottom: 1px solid var(--line); }
+    .panel-head h2, .panel-head h3 { margin: 0; }
+    .panel-head p { margin: 4px 0 0; color: var(--muted); }
+    .panel-body { padding: 20px 22px; }
+    .grid-2 { display: grid; grid-template-columns: 1.35fr .65fr; gap: 16px; }
+    .flow { display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
+    .flow-col { min-width: 170px; }
+    .flow-col h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; }
+    .flow-card { position: relative; margin-bottom: 8px; padding: 10px 11px; border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 10px; background: #fff; cursor: pointer; transition: .16s ease; }
+    .flow-card:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(31,42,68,.1); }
+    .flow-card strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
+    .flow-card span { color: var(--muted); font-size: 11px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); font-size: 12px; }
+    .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: var(--c); }
+    .callout { padding: 14px; border: 1px solid #ecd7b6; background: #fffaf1; border-radius: 12px; color: #684517; }
+    .callout + .callout { margin-top: 10px; }
+    .callout strong { display:block; color: #4c310f; }
+    .graph-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 800px; }
+    .graph-main { min-width: 0; border-right: 1px solid var(--line); }
+    .graph-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+    .graph-tools input, .graph-tools select { min-height: 36px; border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; background: white; color: var(--ink); }
+    .graph-tools input { min-width: 220px; flex: 1; }
+    .graph-tools button { min-height: 36px; border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; color: var(--ink); background: white; }
+    .layer-toggles { display: flex; flex-wrap: wrap; gap: 7px; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+    .layer-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; user-select: none; }
+    .layer-toggle input { accent-color: var(--c); }
+    .graph-surface { position: relative; height: 720px; overflow: hidden; background-color: #fbfcfe; background-image: radial-gradient(#d9e0eb 1px, transparent 1px); background-size: 20px 20px; touch-action: none; }
+    #lineageGraph { display: block; width: 100%; height: 100%; }
+    .graph-edge { stroke: #bdc6d5; stroke-width: 1.2; fill: none; opacity: .48; transition: opacity .12s, stroke .12s, stroke-width .12s; pointer-events: none; }
+    .graph-edge.active { stroke: #36415a; stroke-width: 2.1; opacity: .95; }
+    .graph-edge.upstream { stroke: #3977c5; stroke-width: 2.2; opacity: .92; }
+    .graph-edge.downstream { stroke: #cf506b; stroke-width: 2.2; opacity: .92; }
+    .graph-edge.indirect-upstream { stroke: #91b4df; stroke-width: 1.45; opacity: .72; }
+    .graph-edge.indirect-downstream { stroke: #dfa0ae; stroke-width: 1.45; opacity: .72; }
+    .graph-edge.dim { opacity: .06; }
+    .graph-edge.muted { stroke: #d9dfe8; stroke-width: 1.1; opacity: .68; }
+    .graph-edge-label { font-size: 10px; fill: #536079; paint-order: stroke; stroke: #fbfcfe; stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+    .graph-column-title { font-size: 14px; font-weight: 800; letter-spacing: .015em; fill: #273148; text-anchor: middle; paint-order: stroke; stroke: #fbfcfe; stroke-width: 6px; stroke-linejoin: round; pointer-events: none; }
+    .graph-node { cursor: grab; }
+    .graph-node:active { cursor: grabbing; }
+    .graph-node circle { stroke: rgba(255,255,255,.95); stroke-width: 3; filter: drop-shadow(0 2px 4px rgba(25,35,55,.18)); transition: opacity .12s, stroke-width .12s; }
+    .graph-node text { font-size: 11px; font-weight: 650; fill: #273148; text-anchor: middle; paint-order: stroke; stroke: #fbfcfe; stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+    .graph-node.selected circle { stroke: #172033; stroke-width: 5; }
+    .graph-node.upstream circle { stroke: #3977c5; stroke-width: 4; }
+    .graph-node.downstream circle { stroke: #cf506b; stroke-width: 4; }
+    .graph-node.dim { opacity: .14; }
+    .graph-node.search-hit circle { stroke: #f2b83f; stroke-width: 6; }
+    .graph-inspector { padding: 18px; overflow: auto; background: #fff; }
+    .graph-inspector h3 { margin: 7px 0 6px; font-size: 17px; overflow-wrap: anywhere; }
+    .graph-inspector p { color: var(--muted); margin: 0 0 12px; }
+    .graph-inspector h4 { margin: 17px 0 7px; }
+    .neighbor-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .neighbor { border: 1px solid var(--line); background: #f8fafc; color: var(--ink); border-radius: 999px; padding: 4px 8px; font-size: 11px; }
+    .lineage-key { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 14px; color: var(--muted); font-size: 12px; }
+    .lineage-key span { display: inline-flex; align-items: center; gap: 5px; }
+    .lineage-key i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+    .graph-inspector details { margin-top: 12px; color: var(--muted); }
+    .graph-inspector summary { cursor: pointer; font-weight: 650; }
+    .graph-inspector details .neighbor-list { margin-top: 8px; }
+    .graph-help { position: absolute; left: 12px; bottom: 10px; padding: 6px 9px; background: rgba(255,255,255,.9); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 11px; pointer-events: none; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 9px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+    .toolbar input, .toolbar select { min-height: 38px; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; color: var(--ink); background: white; }
+    .toolbar input { flex: 1; min-width: 240px; }
+    .cards { display: grid; grid-template-columns: repeat(3, minmax(280px, 1fr)); gap: 12px; padding: 18px; }
+    .table-card { border: 1px solid var(--line); border-radius: 13px; padding: 15px; background: white; cursor: pointer; transition: .16s ease; }
+    .table-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(31,42,68,.1); }
+    .table-card h3 { margin: 7px 0 5px; font-size: 15px; overflow-wrap: anywhere; }
+    .table-card p { margin: 0; color: var(--muted); font-size: 12px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+    .badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 8px; font-size: 11px; font-weight: 650; color: var(--c); background: color-mix(in srgb, var(--c) 11%, white); }
+    .badge.gray { --c: #6d778b; }
+    .badge.warn { --c: var(--warn); }
+    .badge.dead { --c: var(--unused); }
+    .meta { display: grid; grid-template-columns: 90px 1fr; gap: 5px 10px; margin-top: 12px; font-size: 12px; }
+    .meta dt { color: var(--muted); }
+    .meta dd { margin: 0; overflow-wrap: anywhere; }
+    .data-table-wrap { overflow: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th { position: sticky; top: 0; z-index: 2; background: #f8f9fc; color: var(--muted); text-align: left; font-size: 11px; letter-spacing: .03em; text-transform: uppercase; }
+    th, td { padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    td { font-size: 12px; }
+    tbody tr:hover { background: #fbfcff; }
+    .nowrap { white-space: nowrap; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+    .used { color: var(--good); font-weight: 700; }
+    .not-used { color: var(--unused); }
+    .warning { color: var(--warn); font-weight: 700; }
+    .risk-grid { display: grid; grid-template-columns: repeat(2, minmax(260px, 1fr)); gap: 12px; padding: 18px; }
+    .risk { border: 1px solid var(--line); border-left: 5px solid var(--c); border-radius: 12px; padding: 15px; }
+    .risk h3 { margin: 0 0 5px; font-size: 14px; }
+    .risk p { margin: 0; color: var(--muted); }
+    .consumer-grid { display: grid; grid-template-columns: repeat(3, minmax(260px, 1fr)); gap: 12px; padding: 18px; }
+    .consumer { border: 1px solid var(--line); border-radius: 12px; padding: 15px; }
+    .consumer h3 { margin: 0 0 8px; }
+    .consumer ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
+    .drawer { position: fixed; inset: 0; z-index: 50; display: none; background: rgba(11,19,34,.35); }
+    .drawer.open { display: block; }
+    .drawer-sheet { position: absolute; right: 0; top: 0; width: min(760px, 94vw); height: 100%; overflow: auto; background: white; box-shadow: -20px 0 50px rgba(11,19,34,.18); }
+    .drawer-head { position: sticky; top: 0; z-index: 3; display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; padding: 20px; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.95); backdrop-filter: blur(10px); }
+    .drawer-head h2 { margin: 4px 0 0; font-size: 20px; }
+    .close { border: 1px solid var(--line); background: white; width: 36px; height: 36px; border-radius: 9px; }
+    .drawer-body { padding: 20px; }
+    .drawer-body h3 { margin: 22px 0 8px; font-size: 14px; }
+    .logic { white-space: pre-wrap; background: #f7f9fc; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+    .empty { padding: 34px; text-align: center; color: var(--muted); }
+    .footer { color: var(--muted); font-size: 12px; margin: 18px 4px 4px; }
+    @media (max-width: 1100px) {
+      .stats { grid-template-columns: repeat(3, 1fr); }
+      .cards, .consumer-grid { grid-template-columns: repeat(2, minmax(260px, 1fr)); }
+      .grid-2 { grid-template-columns: 1fr; }
+      .graph-layout { grid-template-columns: 1fr; }
+      .graph-main { border-right: 0; border-bottom: 1px solid var(--line); }
+      .graph-inspector { max-height: 330px; }
+    }
+    @media (max-width: 700px) {
+      .shell { padding: 12px; }
+      .hero { padding: 22px; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .cards, .consumer-grid, .risk-grid { grid-template-columns: 1fr; }
+      .panel-head { padding: 16px; }
+      .panel-body { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <h1>Product Recommendation 数据血缘地图</h1>
+      <p>以当前 repo 代码为准，覆盖外部源、common_features、recall_candidates、model training、candidate assembly、model scoring 与 business strategy。可搜索每张表/字段，查看 Join key、加工逻辑、下游消费者和已识别风险。</p>
+      <div class="stats" id="stats"></div>
+      <div class="note"><strong>当前口径：</strong>基于仓库 HEAD <code>9af334d</code>；<code>data_processing</code> 只校验源表、不落中间表。字段页用“字段族”表示动态透传列；<code>tag_N</code> 数量及编号由当日 <code>product_hot_tags</code> 决定。训练固定表是 OSS Parquet 外部表，业务 feature/recall/prediction 表由 snapshot helper 写为 Delta。</div>
+    </header>
+
+    <nav class="tabs" aria-label="页面切换">
+      <button class="tab active" data-view="overview">总览</button>
+      <button class="tab" data-view="tables">表目录</button>
+      <button class="tab" data-view="fields">字段血缘</button>
+      <button class="tab" data-view="joins">Join 地图</button>
+      <button class="tab" data-view="consumers">下游消费</button>
+      <button class="tab" data-view="risks">问题与建议</button>
+    </nav>
+
+    <section id="overview" class="view active">
+      <section class="panel">
+        <div class="panel-head"><div><h2>交互式表血缘图</h2><p>箭头方向为“输入表 → 输出表”。单击节点高亮完整上游与下游血缘，双击打开字段与 Join 详情。</p></div><div class="legend" id="legend"></div></div>
+        <div class="graph-layout">
+          <div class="graph-main">
+            <div class="graph-tools">
+              <input id="graphSearch" aria-label="搜索图中表" placeholder="搜索表名，例如 feature_product 或 training_hp_labels">
+              <select id="graphScope" aria-label="图范围">
+                <option value="all">全部表</option>
+                <option value="core">外部源 + Common Features</option>
+                <option value="model">Recall + Training + Candidate + Scoring + Strategy</option>
+              </select>
+              <button id="graphFit" type="button">适应画布</button>
+              <button id="graphClear" type="button">清除选择</button>
+            </div>
+            <div class="layer-toggles" id="graphLayers"></div>
+            <div class="graph-surface" id="graphSurface">
+              <svg id="lineageGraph" role="img" aria-label="表级数据血缘有向图">
+                <title>Product Recommendation 表级数据血缘图</title>
+                <desc>圆形节点代表表，带箭头连线从输入表指向输出表。</desc>
+                <defs>
+                  <marker id="lineageArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#98a3b5"></path></marker>
+                  <marker id="lineageArrowMuted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#d9dfe8"></path></marker>
+                  <marker id="lineageArrowUp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#3977c5"></path></marker>
+                  <marker id="lineageArrowDown" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#cf506b"></path></marker>
+                  <marker id="lineageArrowIndirectUp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#91b4df"></path></marker>
+                  <marker id="lineageArrowIndirectDown" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#dfa0ae"></path></marker>
+                </defs>
+                <g id="graphStage"><g id="edgeLayer"></g><g id="edgeLabelLayer"></g><g id="nodeLayer"></g></g>
+              </svg>
+              <div class="graph-help">滚轮缩放 · 拖动画布 · 拖动节点 · 单击高亮 · 双击详情</div>
+            </div>
+          </div>
+          <aside class="graph-inspector" id="graphInspector" aria-live="polite">
+            <div class="badges"><span class="badge gray">使用说明</span></div>
+            <h3>选择一张表</h3>
+            <p>这里会显示粒度、加工逻辑以及递归后的完整上下游。蓝色表示上游，红色表示下游，未关联节点会自动淡化。</p>
+            <div class="callout"><strong>建议先看</strong><code>feature_product</code>、<code>feature_trade</code>、<code>recall_user_cf</code>、<code>training_hp_labels</code>、<code>prediction_hp</code>。</div>
+          </aside>
+        </div>
+      </section>
+    </section>
+
+    <section id="tables" class="view panel">
+      <div class="panel-head"><div><h2>表目录</h2><p>覆盖 registry 中的外部源、规则表和 repo 生成表。</p></div></div>
+      <div class="toolbar"><input id="tableSearch" placeholder="搜索表名、输入、逻辑、消费者…"><select id="tableLayer"><option value="">全部层级</option></select><select id="tableUse"><option value="">全部状态</option><option value="used">有 repo 下游</option><option value="dead">未发现 repo 下游</option><option value="external">外部输入</option></select></div>
+      <div class="cards" id="tableCards"></div>
+    </section>
+
+    <section id="fields" class="view panel">
+      <div class="panel-head"><div><h2>字段级血缘</h2><p>字段来源 → 加工逻辑 → 下游消费。动态宽表字段用字段族表示。</p></div></div>
+      <div class="toolbar"><input id="fieldSearch" placeholder="搜索字段、来源、逻辑或消费者…"><select id="fieldTable"><option value="">全部表</option></select><select id="fieldConsumer"><option value="">全部消费类型</option><option value="recall">Recall</option><option value="ranking">Prediction / Scoring</option><option value="prediction">Business Strategy</option><option value="table">其他表</option><option value="none">未发现</option></select></div>
+      <div class="data-table-wrap"><table><thead><tr><th>输出表.字段</th><th>直接来源</th><th>计算 / Join 逻辑</th><th>Recall</th><th>Prediction / Scoring</th><th>Business Strategy</th><th>其他表</th></tr></thead><tbody id="fieldRows"></tbody></table></div>
+    </section>
+
+    <section id="joins" class="view panel">
+      <div class="panel-head"><div><h2>Join 地图</h2><p>显示 key、Join 类型、目标字段以及可能造成放大或不确定性的地方。</p></div></div>
+      <div class="toolbar"><input id="joinSearch" placeholder="搜索输入表、输出表、key 或说明…"></div>
+      <div class="data-table-wrap"><table><thead><tr><th>输出</th><th>左侧</th><th>右侧</th><th>类型</th><th>Key / 条件</th><th>加入字段 / 目的</th><th>风险</th></tr></thead><tbody id="joinRows"></tbody></table></div>
+    </section>
+
+    <section id="consumers" class="view panel">
+      <div class="panel-head"><div><h2>下游消费视角</h2><p>反过来看每条 Recall、Prediction / Scoring、Business Strategy 到底依赖哪些表和字段族。</p></div></div>
+      <div class="consumer-grid" id="consumerGrid"></div>
+    </section>
+
+    <section id="risks" class="view panel">
+      <div class="panel-head"><div><h2>当前问题与重构建议</h2><p>这是静态代码审计结果；严重度表示可能影响正确性或可维护性的程度。</p></div></div>
+      <div class="risk-grid" id="riskGrid"></div>
+    </section>
+
+    <p class="footer">生成依据：<code>src/table_registry.yaml</code>、<code>src/tasks/common_features/</code>、<code>src/tasks/recall_candidates/</code>、<code>src/tasks/ranking_model_training/</code>、<code>src/tasks/prediction/</code>、<code>dags/dev/product_recommendation.py</code> 与 DMS 运行 notebook。审计日期：2026-12-02。</p>
+  </main>
+
+  <div class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-sheet">
+      <div class="drawer-head"><div><div class="badges" id="drawerBadges"></div><h2 id="drawerTitle"></h2></div><button class="close" id="drawerClose" aria-label="关闭">✕</button></div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </div>
+  </div>
+
+  <script>
+  const COLORS = {source:'#5664d2', feature:'#bf6b22', recall:'#8b55c5', training:'#2f78a8', training_hp:'#2f78a8', training_shared:'#6d778b', training_pdp_existing:'#168a7a', training_pdp_new:'#7b62b5', candidate:'#b1743a', ranking:'#3c79b7', ranking_hp:'#3c79b7', ranking_pdp_existing:'#168a7a', ranking_pdp_new:'#7b62b5', prediction:'#3c79b7', strategy:'#cd4762', external:'#5664d2'};
+  const T = (id, layer, grain, inputs, logic, consumers, code, status='used') => ({id, layer, grain, inputs, logic, consumers, code, status});
+  const tables = [
+    T('gdh_data_sources.ads_baozun_member','source','cust_id',[], '外部全量会员源；feature_member 直接读取并做类型、去重和画像加工。', ['feature_member'], 'src/table_registry.yaml', 'external'),
+    T('gdh_data_sources.ads_baozun_inventory','source','extention_code / SKU',[], '外部全量库存源；feature_product 和 feature_trade 直接读取，不再生成 inventory 中间表。', ['feature_product','feature_trade'], 'src/table_registry.yaml', 'external'),
+    T('gdh_data_sources.ads_baozun_product','source','SKU',[], '外部全量商品源；同一 SMC 可有多个尺码 SKU。feature_product 选每 SMC 代表 SKU，库存判断仍在 SKU 粒度聚合。', ['product_hot_tags','feature_product'], 'src/table_registry.yaml', 'external'),
+    T('feature_store.product_basic','source','SMC / style_color_code',[], '外部商品扩展属性；与 lu_style 现场构造 prod_others，不再落中间表。', ['feature_product'], 'src/tasks/common_features/helpers.py', 'external'),
+    T('gdh_data_sources.ads_lu_style','source','style_code',[], '外部款式维度；按 style_color_code 前 11 位关联，补材质和 born event。', ['feature_product'], 'src/tasks/common_features/helpers.py', 'external'),
+    T('ec_sales_net','source','ticket_unique_code × sku_code',[], '外部净销售事实；已经带 style_color_code(SMC) 和交易时 typology。代码现场汇总净数量/金额并执行一小时三单异常客户过滤。', ['product_hot_tags','feature_product','feature_trade'], 'src/tasks/common_features/helpers.py', 'external'),
+    T('baozun_ip_merged','source','客户/IP 事件',[], 'Login 分支按 ip_time 取最新登录 IP；Transaction 分支当前按 customer_code 任取一条。', ['feature_member','feature_trade'], 'src/tasks/common_features/helpers.py', 'external'),
+    T('ads_baozun_prod_typology','source','SMC × Day',[], '外部商品 typology 历史；只用于 feature_product 的当前商品 typology。交易 typology 直接来自 ec_sales_net。', ['feature_product'], 'src/tasks/common_features/helpers.py', 'external'),
+    T('ads_baozun_pdp_rule_summary','source','department rule',[], '决定按 department/sub-department/category/price 哪些分支生成 cate_name。', ['feature_product'], 'src/tasks/common_features/product_features/steps.py', 'external'),
+    T('ads_baozun_pdp_rule_sub_department','source','sub-department rule',[], 'PDP 子部门到 cate_name 的映射规则。', ['feature_product'], 'src/tasks/common_features/product_features/steps.py', 'external'),
+    T('ads_baozun_pdp_rule_category','source','category rule',[], 'PDP category 映射；策略还用 department_recommend_group 决定 category 分支。', ['feature_product','prediction_pdp_existing','prediction_pdp_new'], 'src/tasks/common_features/product_features/steps.py', 'external'),
+    T('ads_baozun_pdp_rule_price_range','source','department price rule',[], 'PDP 价格区间规则；也参与黑名单生成。', ['feature_product','blacklist_cate_pairs','recall_cross_sell','recall_frequent_bought_together'], 'src/tasks/common_features/product_features/steps.py', 'external'),
+    T('ads_baozun_pdp_rule_blacklist','source','category / department pair',[], 'PDP 类目与部门黑名单规则。', ['blacklist_cate_pairs','recall_cross_sell','recall_frequent_bought_together'], 'src/tasks/common_features/other_features/steps.py', 'external'),
+    T('view_purchase_cate_name_matrix','source','cate_name_first × cate_name_second',[], '外部固定浏览购买比例矩阵；repo 不生成，只在 PDP strategy 计算配额。', ['prediction_pdp_existing','prediction_pdp_new'], 'src/table_registry.yaml', 'external'),
+    T('ads_baozun_pdp_rule_view_purchase_matrix_rule','source','view_cate_name × buy_cate_name',[], '人工 prop_rule 覆盖矩阵比例。', ['prediction_pdp_existing','prediction_pdp_new'], 'src/table_registry.yaml', 'external'),
+
+    T('feature_member','feature','cust_id', ['gdh_data_sources.ads_baozun_member','baozun_ip_merged'], '直接从全量会员源取每 cust_id 最新版本，Join 最新 Login IP，计算 GeoIP、清洗生日、年龄组、性别和城市等级。', ['feature_trade','member_info','pdp_new_candidate'], 'src/tasks/common_features/member_features/steps.py'),
+    T('product_hot_tags','feature','tag', ['ec_sales_net','gdh_data_sources.ads_baozun_product'], '净交易清洗后取 create_time>=run_date-365天（当前无run_date上界），按 SMC Join 商品 tags；以 min(销量占比,1-占比) 排名并按tag名动态编号。', ['feature_product','hp_scoring_feature','training_hp_tags','training_pdp_tags'], 'src/tasks/common_features/product_features/steps.py'),
+    T('new_product_list_manual','feature','smc', [], '若表不存在则创建空表；后续可人工维护，feature_product 将其并入 is_new_product。', ['feature_product'], 'src/tasks/common_features/product_features/steps.py'),
+    T('first_on_board','feature','smc', ['gdh_data_sources.ads_baozun_inventory','gdh_data_sources.ads_baozun_product','ec_sales_net'], '累计 first_seen_date ledger。首次初始化把当前可推荐/历史交易 SMC 统一记为固定起始日，后续只给首次出现的可推荐 SMC 记 run_date。', ['feature_product'], 'src/tasks/common_features/product_features/steps.py'),
+    T('feature_product','feature','smc（代码强校验唯一）', ['gdh_data_sources.ads_baozun_product','feature_store.product_basic','gdh_data_sources.ads_lu_style','ads_baozun_prod_typology','product_hot_tags','ads_baozun_pdp_rule_summary','ads_baozun_pdp_rule_sub_department','ads_baozun_pdp_rule_category','ads_baozun_pdp_rule_price_range','gdh_data_sources.ads_baozun_inventory','ec_sales_net','first_on_board','new_product_list_manual'], '统一 SMC 商品表：代表SKU、扩展属性/材质/season、每SMC最新typology、tag_N、PDP cate_name、库存可推荐标记与新品标记；构建过程会将共享分支持久化到DISK_ONLY。', ['feature_trade','all recalls','all training','all prediction','other features'], 'src/tasks/common_features/product_features/steps.py'),
+    T('feature_trade','feature','code × smc', ['ec_sales_net','baozun_ip_merged','gdh_data_sources.ads_baozun_inventory','feature_member','feature_product'], '从 ec_sales_net 现场清洗、汇总 code+smc；直接使用源 SMC 和 trade_typology，再 Join 统一会员/商品特征及 SKU 库存时间。唯一交易特征表；Beauty 在各下游现场过滤。', ['all recalls','HP/PDP training','HP/PDP prediction','other features'], 'src/tasks/common_features/transaction_features/steps.py'),
+    T('blacklist_cate_pairs','feature','view_cate_name × buy_cate_name', ['feature_product','ads_baozun_pdp_rule_blacklist','ads_baozun_pdp_rule_price_range'], '对 feature_product.cate_name 做笛卡尔积，叠加价格递减、category 和 department 黑名单。', ['pdp_existing_candidate','pdp_new_candidate','prediction_pdp_existing','prediction_pdp_new'], 'src/tasks/common_features/other_features/steps.py'),
+    T('hot_business','feature','smc', ['feature_trade','feature_product'], '近30天可推荐非 Beauty 商品，按 real_consum_amount 排名前80。', [], 'src/tasks/common_features/other_features/steps.py', 'dead'),
+    T('hot_model','feature','smc', ['feature_trade','feature_product'], '以销量热榜为种子，按统一 feature_product 的新老商品距离插入新品并重算排名分数。', [], 'src/tasks/common_features/other_features/steps.py', 'dead'),
+    T('smc_department','feature','smc', ['feature_product'], '输出 department_hp=feature_product.department、department_pdp=cate_name。', [], 'src/tasks/common_features/other_features/steps.py', 'dead'),
+    T('department_hot_pdp','feature','view_department × smc', ['feature_trade','feature_product'], '按 cate_name 统计 PDP 热榜，非包类目随机补热门包，并向固定类目插入 EC 商品。', [], 'src/tasks/common_features/other_features/steps.py', 'dead'),
+    T('member_info','feature','cust_id', ['feature_member'], '从 feature_member 再计算一套 age/gender/city 画像，口径与 feature_member 不完全一致。', [], 'src/tasks/common_features/other_features/steps.py', 'dead'),
+
+    T('recall_user_cf','recall','cust_id', ['feature_trade','feature_product'], '过滤 Beauty 后构造用户 SMC 集合；Jaccard 用户相似度；邻居商品排已购并过滤 is_recommendable_hp；每用户 Top80 数组。', ['hp_candidate_smc','training_hp_labels','prediction_hp'], 'src/tasks/recall_candidates/user_cf/steps.py'),
+    T('recall_item_cf','recall','cust_id', ['feature_trade','feature_product'], '过滤 Beauty；商品共现矩阵按用户历史累加 coappear；过滤 is_recommendable_hp；每用户 Top80，当前未排已购。', ['hp_candidate_smc','training_hp_labels','prediction_hp'], 'src/tasks/recall_candidates/item_cf/steps.py'),
+    T('recall_nearest','recall','cust_id', ['feature_trade','feature_product'], '从每个 SMC 最新非 Beauty 交易行取商品特征，以用户最后一单商品为 anchor，计算 Manhattan 距离并每用户 Top100。', ['hp_candidate_smc','training_hp_labels','prediction_hp'], 'src/tasks/recall_candidates/nearest/steps.py'),
+    T('recall_popular_products','recall','scene × view_cate_name', ['feature_trade','feature_product'], '同表承载 HP 全站近30天买家 UV Top80 与 PDP 类目金额 Top50；PDP 小类目回退截至 run_date 的全历史。', ['hp_candidate_smc','training_hp_labels','pdp_existing_candidate','pdp_new_candidate','prediction_hp'], 'src/tasks/recall_candidates/popular_products/steps.py'),
+    T('recall_cross_sell','recall','cate_name', ['feature_trade','feature_product','ads_baozun_pdp_rule_blacklist','ads_baozun_pdp_rule_price_range'], '近180天同用户不同 SMC 对，现场重算 blacklist；score=相关用户数/类目用户数；Top100。', ['pdp_existing_candidate','pdp_new_candidate'], 'src/tasks/recall_candidates/cross_sell/steps.py'),
+    T('recall_frequent_bought_together','recall','cate_name', ['feature_trade','feature_product','ads_baozun_pdp_rule_blacklist','ads_baozun_pdp_rule_price_range'], '近180天同订单商品对，现场重算 blacklist；score=共同订单数/类目订单数；Top100。', ['pdp_existing_candidate','pdp_new_candidate'], 'src/tasks/recall_candidates/frequent_bought_together/steps.py'),
+
+    T('training_hp_input','training_hp','cust_id × transaction row', ['feature_trade'], '原生Spark路径过滤 create_time<model_date+1天，按cust_id重分区并冻结HP需要字段。物理 OSS Parquet 外部表，不在table_registry。', ['training_hp_features'], 'src/tasks/ranking_model_training/multilabel_model/prepare_training_dataset/steps.py'),
+    T('training_hp_tags','training_hp','tag', ['product_hot_tags'], '冻结当前标签字典，用 tag 名排序重建训练 tag index。', ['training_hp_features'], 'src/tasks/ranking_model_training/multilabel_model/prepare_training_dataset/steps.py'),
+    T('training_hp_labels','training_hp','smc', ['recall_user_cf','recall_item_cf','recall_nearest','recall_popular_products','feature_product'], '四路 Recall explode 后全局去重，再与 is_recommendable_hp 和 feature_product 取交集，形成 DNN 固定输出标签全集。', ['training_hp_samples','mlflow.gucci_hp_dnn'], 'src/tasks/ranking_model_training/multilabel_model/prepare_training_dataset/steps.py'),
+    T('training_hp_features','training_hp','cust_id', ['training_hp_input','training_hp_tags'], '原生Spark聚合：每用户取最后一个有下一单的anchor；历史/当前item、customer、tag编码为hp_features map，并保留next_items。', ['training_hp_samples'], 'src/tasks/ranking_model_training/multilabel_model/prepare_training_dataset/steps.py'),
+    T('training_hp_samples','training_hp','cust_id', ['training_hp_features','training_hp_labels'], 'next_items 与 label SMC 取交集形成 label_items；输出 hp_features + label_items 并导出训练分片。', ['mlflow.gucci_hp_dnn','training_dataset_history'], 'src/tasks/ranking_model_training/multilabel_model/prepare_training_dataset/steps.py'),
+    T('training_pdp_input','training_shared','cust_id × transaction row', ['feature_trade','training_pdp_products'], '按 model_date 严格上界过滤，并先排除不在批次商品维度中的交易行，再冻结订单输入；PDP老客/新客共享。', ['training_pdp_anchors','training_pdp_existing_samples','training_pdp_new_samples'], 'src/tasks/ranking_model_training/wide_and_deep_model/helps.py'),
+    T('training_pdp_tags','training_shared','tag', ['product_hot_tags'], '冻结 PDP 标签字典；PDP 老客/新客共享。', ['training_pdp_anchors','training_pdp_existing_samples','training_pdp_new_samples'], 'src/tasks/ranking_model_training/wide_and_deep_model/helps.py'),
+    T('training_pdp_products','training_shared','smc', ['feature_product'], '冻结 category/color/department/sub_department/top_tag_list 商品字段；既是交易覆盖白名单，也是PDP老客/新客候选维度。', ['training_pdp_input','training_pdp_existing_samples','training_pdp_new_samples'], 'src/tasks/ranking_model_training/wide_and_deep_model/helps.py'),
+    T('training_pdp_anchors','training_shared','cust_id × order anchor', ['training_pdp_input','training_pdp_tags'], '按用户订单构造历史特征、当前 anchor 和下一单正样本；PDP 老客/新客共享。', ['training_pdp_existing_samples','training_pdp_new_samples'], 'src/tasks/ranking_model_training/wide_and_deep_model/helps.py'),
+    T('training_pdp_existing_samples','training_pdp_existing','candidate sample', ['training_pdp_input','training_pdp_products','training_pdp_tags','training_pdp_anchors'], '老客Wide&Deep：下一单正例；按此前30天热销权重抽等量负例；负例不足时整笔anchor排除并留审计；输出1:1样本map。', ['mlflow.gucci_pdp_wide_deep_existing','training_dataset_history'], 'src/tasks/ranking_model_training/wide_and_deep_model/helps.py'),
+    T('training_pdp_new_samples','training_pdp_new','profile candidate sample', ['training_pdp_input','training_pdp_products','training_pdp_tags','training_pdp_anchors'], '新客Wide&Deep取每用户第一笔订单为画像样本，生成1:1正负例；候选商品deep map包含tag_N_NEXT。', ['mlflow.gucci_pdp_wide_deep_new','training_dataset_history'], 'src/tasks/ranking_model_training/wide_and_deep_model/helps.py'),
+    T('training_dataset_history','training_shared','training event', ['training_hp_input','training_hp_tags','training_hp_labels','training_hp_features','training_hp_samples','training_pdp_input','training_pdp_tags','training_pdp_products','training_pdp_anchors','training_pdp_existing_samples','training_pdp_new_samples'], 'append-only OSS Parquet事件表；记录hp、pdp_shared、pdp_existing、pdp_new批次的日期、代码hash、状态、行数与各固定表真实OSS位置。', ['HP/PDP training reuse'], 'src/tasks/ranking_model_training/helps.py'),
+    T('mlflow.gucci_hp_dnn','training_hp','registered model version', ['training_hp_samples','training_hp_labels'], 'HP多标签DNN，20 epochs；1%随机用户留出；记录accuracy、Recall@20、NDCG@20；PyFunc manifest固定feature_names与label_smc。', ['model_batch_versions','hp_ranking_score'], 'src/tasks/ranking_model_training/multilabel_model/model_train/steps.py'),
+    T('mlflow.gucci_pdp_wide_deep_existing','training_pdp_existing','registered model version', ['training_pdp_existing_samples'], 'PDP老客Wide&Deep，30 epochs；1%随机用户留出；记录binary_accuracy、ROC AUC、PR AUC及loss；注册canonical PyFunc。', ['model_batch_versions','pdp_existing_ranking_score'], 'src/tasks/ranking_model_training/wide_and_deep_model/existing_clients/model_train/steps.py'),
+    T('mlflow.gucci_pdp_wide_deep_new','training_pdp_new','registered model version', ['training_pdp_new_samples'], 'PDP新客Wide&Deep，10 epochs；1%随机用户留出；记录binary_accuracy、ROC AUC、PR AUC及loss；注册canonical PyFunc。', ['model_batch_versions','pdp_new_ranking_score'], 'src/tasks/ranking_model_training/wide_and_deep_model/new_clients/model_train/steps.py'),
+    T('model_batch_versions','training_shared','Airflow batch_id', ['mlflow.gucci_hp_dnn','mlflow.gucci_pdp_wide_deep_existing','mlflow.gucci_pdp_wide_deep_new'], 'Delta锁表：每日按model_date与orchestration batch选择READY且FINISHED版本；非月初PDP可复用当月模型，月初要求本批新模型；同批重试保持不可变。', ['hp_ranking_score','pdp_existing_ranking_score','pdp_new_ranking_score'], 'src/tasks/helpers.py'),
+
+    T('hp_candidate_smc','candidate','smc', ['recall_user_cf','recall_item_cf','recall_nearest','recall_popular_products','feature_product'], '四路 HP Recall 展开、全局去重并过滤 is_recommendable_hp。当前 repo 没有任何读取者；DNN 不读取此表。', [], 'src/tasks/prediction/ec_mp_hp/existing_clients/recall/steps.py', 'dead'),
+    T('hp_scoring_feature','ranking_hp','cust_id', ['feature_trade','product_hot_tags'], '过滤 Beauty，以每用户当前最后订单为 anchor，把历史 item/customer/tag 编码为 hp_features map。', ['hp_ranking_score'], 'src/tasks/prediction/ec_mp_hp/existing_clients/prepare_prediction_dataset/steps.py'),
+    T('hp_ranking_score','ranking_hp','cust_id × smc', ['hp_scoring_feature','mlflow.gucci_hp_dnn','model_batch_versions'], '锁定MLflow版本后，由Ray CPU actors按manifest对全部label_smc输出sigmoid；先分块写OSS概率矩阵，再由Spark展开。完全不读取hp_candidate_smc。', ['prediction_hp'], 'src/tasks/prediction/ec_mp_hp/existing_clients/model_prediction/steps.py'),
+    T('prediction_hp','strategy','cust_id', ['hp_ranking_score','feature_product','recall_user_cf','recall_item_cf','recall_nearest','recall_popular_products'], 'DNN 排序→季节黑名单→每用户四路 recall_union 过滤→按 feature_product.is_new_product 距离插新品→Top80 map。', ['pdp_existing_candidate'], 'src/tasks/prediction/ec_mp_hp/existing_clients/business_strategy/steps.py'),
+    T('pdp_existing_candidate','candidate','cust_id × view_cate_name × smc', ['recall_frequent_bought_together','recall_cross_sell','recall_popular_products','prediction_hp','feature_product','feature_trade','blacklist_cate_pairs'], '三路类目 Recall + HP hybrid；扩展到老客×类目，过滤库存、已购和黑名单，按来源次数/最小 rank 取 Top100。', ['pdp_existing_scoring_feature'], 'src/tasks/prediction/ec_mp_pdp/existing_clients/recall/steps.py'),
+    T('pdp_existing_scoring_feature','ranking_pdp_existing','cust_id × view_cate_name × smc', ['pdp_existing_candidate','feature_trade','feature_product'], '用户当前 anchor 历史 map + 候选商品 NEXT 字段；输出 wide_features/deep_features。', ['pdp_existing_ranking_score'], 'src/tasks/prediction/ec_mp_pdp/existing_clients/prepare_prediction_dataset/steps.py'),
+    T('pdp_existing_ranking_score','ranking_pdp_existing','cust_id × view_cate_name × smc', ['pdp_existing_scoring_feature','mlflow.gucci_pdp_wide_deep_existing','model_batch_versions'], 'Ray CPU actors按manifest将wide/deep map转float32矩阵并输出sigmoid；分块写固定OSS staging后回读落表。', ['prediction_pdp_existing'], 'src/tasks/prediction/ec_mp_pdp/existing_clients/model_prediction/steps.py'),
+    T('prediction_pdp_existing','strategy','cust_id × view_cate_name', ['pdp_existing_ranking_score','feature_product','blacklist_cate_pairs','ads_baozun_pdp_rule_category','view_purchase_cate_name_matrix','ads_baozun_pdp_rule_view_purchase_matrix_rule'], '按统一 feature_product 新品距离插新品，执行 category/矩阵配额和固定 EC 商品规则，输出 Top32 recommend_list。', [], 'src/tasks/prediction/ec_mp_pdp/existing_clients/business_strategy/steps.py', 'dead'),
+    T('pdp_new_candidate','candidate','virtual cust_id × profile × view_cate_name × smc', ['recall_frequent_bought_together','recall_cross_sell','recall_popular_products','feature_product','feature_member','blacklist_cate_pairs'], 'age_group_now×gender×city_tier 去重画像 × PDP 类目，合并三路 Recall、过滤库存与黑名单。', ['pdp_new_scoring_feature'], 'src/tasks/prediction/ec_mp_pdp/new_clients/recall/steps.py'),
+    T('pdp_new_scoring_feature','ranking_pdp_new','virtual cust_id × view_cate_name × smc', ['pdp_new_candidate','feature_product'], '画像anchor + 四个候选商品NEXT字段组成deep map；gender×department组成wide map；预测明确不构造训练中存在的tag_N_NEXT。', ['pdp_new_ranking_score'], 'src/tasks/prediction/ec_mp_pdp/new_clients/prepare_prediction_dataset/steps.py'),
+    T('pdp_new_ranking_score','ranking_pdp_new','virtual cust_id × view_cate_name × smc', ['pdp_new_scoring_feature','mlflow.gucci_pdp_wide_deep_new','model_batch_versions'], 'Ray CPU actors按manifest补齐缺失键为0并输出sigmoid，保留虚拟画像字段；复用PDP固定OSS staging。', ['prediction_pdp_new'], 'src/tasks/prediction/ec_mp_pdp/new_clients/model_prediction/steps.py'),
+    T('prediction_pdp_new','strategy','virtual cust_id × view_cate_name', ['pdp_new_ranking_score','feature_product','blacklist_cate_pairs','ads_baozun_pdp_rule_category','view_purchase_cate_name_matrix','ads_baozun_pdp_rule_view_purchase_matrix_rule'], '与老客 strategy 共用新品距离和类目/矩阵过滤，附加画像字段并输出 Top32 recommend_list。', [], 'src/tasks/prediction/ec_mp_pdp/new_clients/business_strategy/steps.py', 'dead')
+  ];
+
+  const F = (table, field, source, logic, recall='—', ranking='—', prediction='—', other='—') => ({table,field,source,logic,recall,ranking,prediction,other});
+  const fields = [
+    F('feature_member','cust_id','ads_baozun_member.cust_id','source_snapshot 按 cust_id 取源表最新上传版本，cast string。','—','HP/PDP 用户特征','PDP 新客画像','feature_trade/member_info'),
+    F('feature_member','nickname','ads_baozun_member.nickname','cast string，原值透传。','—','—','—','member_info 性别重算'),
+    F('feature_member','birthday','ads_baozun_member.birthday','合法区间 (1922-01-01, 2021-01-01) 才保留，cast timestamp。','—','交易时 age_group','—','feature_trade/member_info'),
+    F('feature_member','cust_register_time','ads_baozun_member.cust_register_time','to_timestamp。','—','—','—','feature_trade.days_since_register'),
+    F('feature_member','ip','baozun_ip_merged.ip','Login 分支按 cust_id、ip_time desc 取最新一条。','—','—','—','GeoIP/feature_trade'),
+    F('feature_member','age_group_now','birthday + run_date','floor(datediff/365) 后分年龄段。','—','—','PDP 新客画像','member_info'),
+    F('feature_member','source/receive_mail','ads_baozun_member','源字段 cast/透传。','—','HP/PDP customer features','—','feature_trade'),
+    F('feature_member','province/city','feature_member.ip','ip2region + QQWry UDF。','—','HP/PDP customer features','—','feature_trade/city_tier'),
+    F('feature_member','birthmonth','birthday_clean','month(birthday)。','—','HP/PDP customer features','—','feature_trade'),
+    F('feature_member','gender','nickname','按 GENDER_MAP 精确匹配；未命中 other。','—','HP/PDP customer features','PDP 新客画像','feature_trade/member_info'),
+    F('feature_member','city_tier','city','去掉市后按 CITY_TIER 映射；未命中 OTHER。','—','PDP customer feature','PDP 新客画像','feature_trade/member_info'),
+    F('feature_member','run_date/update_date','任务参数/执行时间','每日全量 snapshot 元数据。','—','训练快照定位','—','—'),
+
+    F('product_hot_tags','tag','product.tags + ec_sales_net','HTML tags 解析后，按 department 选择标签并全局 distinct。','—','HP/PDP tag 特征','—','feature_product'),
+    F('product_hot_tags','tag_index','tag','按 tag 名排序 row_number-1；每日集合变化会重新编号。','—','训练/预测 tag index','—','feature_product.tag_N'),
+    F('product_hot_tags','run_date/update_date','任务参数/执行时间','每日全量 snapshot 元数据。','—','训练快照定位','—','—'),
+
+    F('feature_product','smc','ads_baozun_product.smc','每 SMC 按 list_time desc、sku asc 选代表 SKU；最终 require_unique(smc)。','所有 Recall key','HP/PDP item identity','全部策略','feature_trade/other tables'),
+    F('feature_product','category/color/price/package_code','代表 SKU 商品源字段','规范类型后透传；其他未冲突源字段也动态透传。','Nearest','HP/PDP item features','新品距离','feature_trade'),
+    F('feature_product','price_level','price + department_description','部门内 (price-min)/(max-min)，同价部门为1。','Nearest','—','新品距离','feature_trade'),
+    F('feature_product','department_group/department/sub_department/class/sub_class_group/function/line','product + product_basic + lu_style','prod_others 按 smc Join 后统一命名。','Nearest','HP/PDP item features','季节黑名单/新品距离','feature_trade'),
+    F('feature_product','top_material/top_material_percentage','lu_style.fabric_textile_fibre','解析 Style Other Info 首段材料-百分比；失败/null→空串,0。','Nearest','HP item features','新品距离','feature_trade'),
+    F('feature_product','product_typology','ads_baozun_prod_typology','按每个SMC的Day倒序直接取最新一行；不限制Day<=run_date；无匹配填Unknown。','Nearest','—','新品距离','feature_trade'),
+    F('feature_product','season/year','product_basic.born_season_code','第5位=1→SS，第5位=3→FW，否则空；year=前4位 int。','Nearest','HP item features','新品距离/季节规则','feature_trade'),
+    F('feature_product','tag_list_for_output','product.tags','全部解析 tag 以 $$$ 拼接。','Nearest 误识别风险','—','—','feature_trade'),
+    F('feature_product','tag_N','product.tags + product_hot_tags','SMC 含对应热标签则1，否则0；列集合和含义随 tag_index 变化。','Nearest','HP/PDP tags','新品距离','feature_trade'),
+    F('feature_product','department_code/sub_department_code','product.department/product.sub_department','原始数值/代码字段重命名。','—','—','—','feature_trade'),
+    F('feature_product','cate_name','HP基础商品字段 + 四张PDP规则表','按 department/sub/category/price 四分支 union；null 填 Unknown；最终强制 SMC 唯一。','PDP Recall 类目','PDP item/candidate','PDP category策略','blacklist/other'),
+    F('feature_product','available_qty','inventory + product SKU→SMC','所有 SKU available_qty 按 SMC 求和；不等同 HP/PDP 可推荐资格。','—','—','—','审计/展示'),
+    F('feature_product','is_recommendable_hp','inventory + product SKU属性','visible lifecycle、非隐藏、非 Beauty、SMC库存合计>=2。','HP全部','HP label过滤','HP策略/新品','other features'),
+    F('feature_product','is_recommendable_pdp','inventory + product + cate_name','visible；库存>=2，DECOR|家具和GUCCI GIFT可豁免库存阈值。','PDP全部','PDP候选','PDP策略','—'),
+    F('feature_product','first_seen_date','first_on_board.first_seen_date','累计 ledger 左连接。','—','—','新品逻辑','—'),
+    F('feature_product','is_manual_new_product','new_product_list_manual.smc','命中人工表为 true。','—','—','新品逻辑','—'),
+    F('feature_product','is_new_product','first_seen窗口 + manual','窗口新品 OR 人工新品；策略按此字段区分新老商品。','—','—','HP/PDP新品插入','hot_model'),
+    F('feature_product','run_date/update_date','任务参数/执行时间','每日全量 snapshot 元数据。','—','训练快照定位','—','—'),
+
+    F('feature_trade','code/extention_code/cust_id/create_time/smc','ec_sales_net','clean_transactions 聚合 ticket+sku、异常客户过滤并重命名；之后按 code+smc 汇总净数量金额。','所有 Recall','HP/PDP anchors','PDP排已购','other features'),
+    F('feature_trade','real_consum_n/real_consum_amount','ec_sales_net.actual_qty/actual_amt','先 ticket+sku sum，再 code+smc sum；不再使用 consum_n/consum_amount。','Popular/Cross/FBT','—','—','hot tables'),
+    F('feature_trade','trade_typology','ec_sales_net.typology_group_desc','源交易时 typology 直接重命名，不再 Join ads_baozun_prod_typology。','Nearest 使用 product_typology副本','HP DNN item feature','—','—'),
+    F('feature_trade','trade_source','ec_sales_net.source','重命名。','—','HP/PDP trade feature','—','—'),
+    F('feature_trade','ip_when_purchase','baozun_ip_merged.ip','Transaction 分支按 customer_code dropDuplicates，无时点排序。','—','—','—','province/city_when_purchase'),
+    F('feature_trade','province_when_purchase/city_when_purchase','ip_when_purchase','GeoIP UDF。','—','HP/PDP trade feature','—','—'),
+    F('feature_trade','会员字段族','feature_member.*','cust_id LEFT JOIN，事先校验 feature_member 唯一。','—','HP/PDP customer features','PDP new画像间接','—'),
+    F('feature_trade','商品字段族','feature_product.*','smc LEFT JOIN；冲突字段使用明确 alias，统一商品维度只 Join 一次。','Nearest','HP/PDP item features','新品/类目间接','—'),
+    F('feature_trade','age/age_group','feature_member.birthday + create_time','按交易时间计算年龄与年龄段。','—','PDP训练用户特征','—','—'),
+    F('feature_trade','days_since_register','create_time - cust_register_time','datediff。','—','当前模型字段列表未使用','—','—'),
+    F('feature_trade','ifbirthmonth/ifbirthnextmonth','create_time + birthday','交易月生日；create_time+30天月份等于生日月。','—','HP/PDP customer/trade','—','—'),
+    F('feature_trade','is_workday/is_holiday/is_major_festivals','create_time','chinese_calendar + 固定节日/七夕前置窗口。','—','HP/PDP trade features','—','—'),
+    F('feature_trade','add_to_inventory_table_time','inventory.create_time','按 extention_code LEFT JOIN SKU库存时间。','—','—','—','days_since_putaway'),
+    F('feature_trade','days_since_putaway','create_time - add_to_inventory_table_time','datediff；当前 repo 下游未发现消费。','—','未使用','未使用','未发现'),
+    F('feature_trade','run_date/update_date','任务参数/执行时间','每日全量 snapshot 元数据。','—','训练快照定位','—','—'),
+
+    F('first_on_board','smc','HP可推荐SMC ∪ 历史交易SMC','首次初始化合并；后续仅追加新可推荐 SMC。','—','—','feature_product新品标记','—'),
+    F('first_on_board','first_seen_date','固定 start_date / run_date','首次初始化统一固定日期；后续新增使用当日。','—','—','feature_product.is_new_product','—'),
+    F('new_product_list_manual','smc','人工维护','表不存在时创建空表；后续不会每日清空。','—','—','feature_product.is_manual_new_product','—'),
+    F('blacklist_cate_pairs','view_cate_name/buy_cate_name','feature_product.cate_name + PDP rules','类目笛卡尔积后应用价格/category/department规则，distinct。','Cross/FBT未复用此表','—','PDP candidate/strategy','—'),
+    F('hot_business','smc/real_consum_amount','feature_trade + feature_product','以交易最大时间为锚点近30天，非Beauty且HP可推荐，销售额Top80。','—','—','—','未发现'),
+    F('hot_model','smc/score','销量热榜 + feature_product','按新品距离插入后位置归一化。','—','—','—','未发现'),
+    F('smc_department','smc/department_hp/department_pdp','feature_product','department与cate_name直接投影。','—','—','—','未发现'),
+    F('department_hot_pdp','view_department/smc/score','feature_trade + feature_product','类目计数热榜、包补充、固定EC商品。','—','—','—','未发现'),
+    F('member_info','cust_id/gender/age/city','feature_member','重复计算性别、年龄段和城市等级。','—','—','—','未发现'),
+
+    F('recall_user_cf','cust_id/recommend_result','feature_trade.cust_id/smc + feature_product.is_recommendable_hp','非Beauty历史→Jaccard邻居→邻居商品相似度之和→排已购→Top80数组。','输出本身','HP训练标签全集','HP recall_union','training_hp_labels'),
+    F('recall_item_cf','cust_id/recommend_result','feature_trade.cust_id/smc + feature_product.is_recommendable_hp','商品共现→用户历史累加→Top80数组；当前未排已购。','输出本身','HP训练标签全集','HP recall_union','training_hp_labels'),
+    F('recall_nearest','cust_id/recommend_result','feature_trade + feature_product','最新交易商品特征、最后订单anchor、Manhattan最小距离→Top100数组。','输出本身','HP训练标签全集','HP recall_union','training_hp_labels'),
+    F('recall_popular_products','scene/view_cate_name/recommend_result/view_day','feature_trade + feature_product','HP近30天UV；PDP近30天金额/全历史回退；结果聚合为数组。','输出本身','HP训练标签全集','HP/PDP候选与策略','training_hp_labels'),
+    F('recall_cross_sell','cate_name/recommend_result','feature_trade + feature_product.cate_name','同用户商品对比例，库存与现场blacklist过滤，Top100数组。','输出本身','—','PDP候选','—'),
+    F('recall_frequent_bought_together','cate_name/recommend_result','feature_trade + feature_product.cate_name','同订单商品对比例，库存与现场blacklist过滤，Top100数组。','输出本身','—','PDP候选','—'),
+
+    F('training_hp_input','订单/商品/会员/tag输入字段族','feature_trade','过滤create_time<model_date+1天，仅保留HP配置消费字段并按cust_id重分区冻结。','—','training_hp_features','—','training_dataset_history'),
+    F('training_hp_tags','tag','product_hot_tags.tag','冻结本批tag字典；按tag名排序生成训练tag index。','—','training_hp_features','—','training_dataset_history'),
+    F('training_hp_labels','smc','四张HP Recall + feature_product','explode数组→union distinct→is_recommendable_hp和商品存在性交集。','—','HP DNN输出标签','HP inference manifest.label_smc','mlflow.gucci_hp_dnn'),
+    F('training_hp_features','cust_id/hp_features/next_items','training_hp_input + training_hp_tags','原生Spark选最后一个有下一单的anchor并聚合历史、当前和tag计数。','—','training_hp_samples','—','training_dataset_history'),
+    F('training_hp_samples','cust_id/hp_features/label_items','training_hp_features + training_hp_labels','原生Spark最后有效anchor；下一单SMC与全局label_smc取交集；每用户一行后导出稀疏分片。','—','HP DNN训练','—','training_dataset_history'),
+    F('training_pdp_input','交易字段族','feature_trade + training_pdp_products','create_time<model_date，且SMC必须存在于本批商品快照；缺商品交易明细另写OSS审计路径。','—','PDP共享anchor输入','—','training_dataset_history'),
+    F('training_pdp_tags','tag','product_hot_tags.tag','冻结PDP共享tag字典；新客候选tag_N_NEXT使用，老客路径仍要求该快照存在。','—','PDP样本准备','—','training_dataset_history'),
+    F('training_pdp_products','smc/category/color/department_description/sub_department/top_tag_list','feature_product','冻结候选商品维度；同时作为training_pdp_input的SMC覆盖白名单。','—','PDP共享输入/样本','—','training_dataset_history'),
+    F('training_pdp_anchors','cust_id/code/create_time/next_time/current_items/next_items/feature maps','training_pdp_input + training_pdp_tags','按用户稳定排序订单，累计历史map，并把紧随其后的订单商品作为next_items。','—','PDP老客/新客样本','—','training_dataset_history'),
+    F('training_pdp_existing_samples','cust_id/label/wide_features/deep_features','training_pdp_anchors + products + tags','下一单正例；此前30天热销加权负采样；负例不足整anchor排除；正负1:1。','—','PDP老客Wide&Deep','—','training_dataset_history'),
+    F('training_pdp_new_samples','cust_id/label/wide_features/deep_features','training_pdp_anchors + products + tags','取每用户第一笔订单画像；候选商品category/color/department/sub_department及tag_N_NEXT；正负1:1。','—','PDP新客Wide&Deep','—','training_dataset_history'),
+    F('training_dataset_history','kind/batch_id/model_date/snapshot_date/status/rows/locations_json','训练准备过程','append-only OSS Parquet；kind含hp/pdp_shared/pdp_existing/pdp_new，保存真实快照路径、代码hash、时区和错误。','—','训练批次复用','—','—'),
+    F('mlflow.gucci_hp_dnn','manifest/metrics/model version','training_hp_samples + training_hp_labels','manifest固化feature_names/label_smc；1%随机用户留出；记录loss/accuracy/Recall@20/NDCG@20及val指标。','—','模型产物','Ray HP scoring','model_batch_versions'),
+    F('mlflow.gucci_pdp_wide_deep_*','manifest/metrics/model version','training_pdp_*_samples','manifest固化wide/deep names；1%随机用户留出；记录loss/binary_accuracy/ROC AUC/PR AUC及val指标。','—','模型产物','Ray PDP scoring','model_batch_versions'),
+    F('model_batch_versions','batch_id/payload/created_at','MLflow Registry + Airflow run','Delta表锁定三类name/version/run_id/model_date/uri；daily/latest两种选择模式，同批MERGE仅首次写入。','—','模型版本治理','三类model_prediction','—'),
+
+    F('hp_candidate_smc','smc','四张HP Recall + feature_product','explode、全局去重、is_recommendable_hp过滤。','—','未使用','未使用','未发现repo消费者'),
+    F('hp_scoring_feature','cust_id/hp_features','feature_trade + product_hot_tags','当前最后订单 anchor，历史/当前 item/customer/tag 稀疏map。','—','HP DNN输入','—','—'),
+    F('hp_ranking_score','cust_id/smc/score','hp_scoring_feature + locked MLflow HP model','Ray CPU按manifest输出每用户完整概率数组；OSS staging后由Spark按label_smc位置展开。','—','输出本身','prediction_hp','—'),
+    F('prediction_hp','cust_id/recommend_list','hp_ranking_score + 四张Recall + feature_product','模型序→季节过滤→用户recall_union过滤→插新品→Top80 map<smc,score>。','—','—','HP最终输出','pdp_existing_candidate hybrid'),
+    F('pdp_existing_candidate','cust_id/view_cate_name/smc','三张PDP Recall + prediction_hp + feature_trade/product/blacklist','来源合并、库存过滤、扩展用户×类目、排已购/黑名单、Top100。','—','PDP existing输入','—','—'),
+    F('pdp_existing_scoring_feature','cust_id/view_cate_name/smc/wide_features/deep_features','candidate + feature_trade + feature_product','当前用户历史map + 候选商品NEXT字段及wide crosses。','—','PDP existing模型输入','—','—'),
+    F('pdp_existing_ranking_score','cust_id/view_cate_name/smc/score','scoring feature + locked MLflow model','Ray CPU把wide/deep map按manifest转float32矩阵并输出未校准sigmoid。','—','输出本身','prediction_pdp_existing','—'),
+    F('prediction_pdp_existing','cust_id/view_cate_name/recommend_list','ranking + feature_product + rules/matrix','新品插入、category/矩阵配额、固定EC商品、Top32 map。','—','—','PDP老客最终输出','未发现repo消费者'),
+    F('pdp_new_candidate','cust_id/age_group/gender/city_tier/view_cate_name/smc','feature_member + 三张PDP Recall + feature_product/blacklist','去重画像×类目，确定性虚拟cust_id，过滤库存与黑名单。','—','PDP new输入','—','—'),
+    F('pdp_new_scoring_feature','profile + view_cate_name/smc/wide_features/deep_features','candidate + feature_product','画像map + 四个商品NEXT字段；训练含tag_N_NEXT但预测不构造，manifest对这些键补0。','—','PDP new模型输入','—','—'),
+    F('pdp_new_ranking_score','profile + view_cate_name/smc/score','scoring feature + locked MLflow model','Ray CPU按manifest补齐缺失键后输出未校准sigmoid。','—','输出本身','prediction_pdp_new','—'),
+    F('prediction_pdp_new','cust_id/age/gender/city/view_cate_name/recommend_list','ranking + feature_product + rules/matrix','新品插入、category/矩阵配额、固定EC商品、Top32 map。','—','—','PDP新客最终输出','未发现repo消费者')
+  ];
+
+  const J = (out,left,right,type,key,purpose,risk='—') => ({out,left,right,type,key,purpose,risk});
+  const joins = [
+    J('feature_member','ads_baozun_member','baozun_ip_merged(Login)','LEFT','cust_id','最新登录ip','会员源按cust_id唯一；Login按ip_time desc稳定取最新'),
+    J('product_hot_tags','ec_sales_net(clean)','ads_baozun_product','INNER','smc','department_description、tags','仅下界365天，无 create_time < run_date 上界'),
+    J('feature_product','ads_baozun_product','product_basic + lu_style','LEFT','smc；style_color_code前11位=style_code','层级、born season、材质','prod_others先dropDuplicates(smc)，同SMC多源行任取'),
+    J('feature_product','product+others','ads_baozun_prod_typology','LEFT','smc；typology先按每SMC Day desc取row_number=1','product_typology','没有Day<=run_date条件，历史回跑会取未来typology'),
+    J('feature_product','product tags','product_hot_tags','BROADCAST INNER','tag','tag_code_arr→tag_N','tag_index每日重编号'),
+    J('feature_product','HP基础商品','PDP rule summary','LEFT','department=department_description','分支开关/recommend group','规则未命中走默认分支但cate可能Unknown'),
+    J('feature_product','PDP base','sub/category/price rules','LEFT','recommend_group+对应字段','cate_name','四分支union后若同SMC多行，require_unique直接失败'),
+    J('feature_product','inventory','product SKU map','INNER + GROUP','extention_code=sku','available_qty与HP/PDP资格','PDP豁免基于cate_name'),
+    J('first_on_board','当前HP可推荐SMC','previous first_on_board','ANTI + UNION','smc','累计first_seen_date','首次初始化只能左截断，不能恢复真实历史首次上架'),
+    J('feature_trade','ec_sales_net(clean)','baozun_ip_merged(Transaction)','LEFT','customer_code','ip_when_purchase','dropDuplicates(customer_code)无ip_time排序，不是交易时IP'),
+    J('feature_trade','code+smc汇总订单','feature_product','LEFT','smc','唯一商品特征宽表','会把动态tag_N和大量源透传列复制到交易表'),
+    J('feature_trade','订单+商品','gdh inventory','LEFT','extention_code','SKU库存创建时间','code+smc代表行由dropDuplicates任取SKU'),
+    J('feature_trade','订单+商品+库存','feature_member','LEFT','cust_id','会员/登录IP画像','feature_member唯一性先校验'),
+    J('blacklist_cate_pairs','feature_product cate笛卡尔积','PDP blacklist/price rules','LEFT/INNER','category或department pair','不可推荐pair','Cross Sell/FBT没有复用该物理表'),
+    J('recall_user_cf','目标用户历史','邻居历史','INNER/LEFT ANTI','共享smc；cust_id不同','Jaccard与邻居候选','Unknown SMC会制造虚假共享和大倾斜'),
+    J('recall_item_cf','用户历史A','用户历史B','SELF INNER','cust_id；hist_item!=new_item','商品共现','候选未left-anti已购'),
+    J('recall_nearest','anchor feature','candidate feature','CROSS','所有anchor SMC×有交易且可推荐SMC','Manhattan距离','O(anchor×candidate)，候选来自最新交易而非直接feature_product'),
+    J('recall_cross_sell','user_smc','user_smc','SELF INNER','cust_id；first_smc!=second_smc','同用户商品对','180天只有下界，没有run_date上界'),
+    J('recall_frequent_bought_together','order item A','order item B','SELF INNER','code/cust_id/create_time；pos不同','同单商品对','同SMC重复行可能形成self pair；180天无上界'),
+    J('training_hp_labels','四张Recall','feature_product','UNION + INNER','smc','固定DNN label_smc全集','按用户Recall关系、rank和score全部丢弃'),
+    J('training_hp_samples','next_items','training_hp_labels','INNER','smc','训练正标签label_items','不在Recall全局集合的真实下一单正样本被删除'),
+    J('training_pdp_input','feature_trade','training_pdp_products','LEFT SEMI','smc','先排除商品快照中不存在的交易行，再重建订单anchor','部分缺商品订单会只保留匹配行，整单缺失则消失'),
+    J('training_pdp_*_samples','anchors/trade','training_pdp_products','INNER + WEIGHTED SAMPLE','anchor_id/candidate_smc','下一单正例与此前30天热销负例','负例不足会排除整笔anchor；训练候选分布不同于线上多路Recall'),
+    J('hp_candidate_smc','四张Recall explode','feature_product','UNION + INNER','smc','全站候选集合','落表后本repo无人读取'),
+    J('prediction_hp','DNN完整排序','每用户recall_union','ARRAY FILTER','cust_id + array_contains(smc)','保留用户Recall范围','Recall score不参与最终排序，仅TopK成员资格'),
+    J('pdp_existing_candidate','类目Recall+HP hybrid','用户×类目','CROSS/UNION','cust_id/view_cate/smc','老客候选','规模为用户×类目；product cate按SMC唯一假设'),
+    J('pdp_*_scoring_feature','candidate','feature_product','LEFT','smc','候选商品NEXT字段','商品缺失时NEXT键可能含Unknown；新客预测缺少训练tag_N_NEXT'),
+    J('prediction_pdp_*','ranking','feature_product+blacklist+rule+matrix','多次 JOIN/ANTI','smc/cate pair','新品、配额、固定商品','策略配置仍传first_on_board/manual但实际只读feature_product.is_new_product')
+  ];
+
+  const consumers = [
+    {name:'User CF · Recall', color:'recall', items:['feature_trade（现场过滤Beauty）：cust_id、smc','feature_product：is_recommendable_hp','输出按用户recommend_result','直接消费：HP训练标签、HP策略、无下游的hp_candidate_smc']},
+    {name:'Item CF · Recall', color:'recall', items:['feature_trade + feature_product','商品共现Top80','当前不排用户已购','直接消费：HP训练标签与HP策略']},
+    {name:'Nearest · Recall', color:'recall', items:['feature_trade最新SMC交易行作为商品特征','feature_product只提供库存过滤和归一化区间','最后订单多商品anchor','Top100数组']},
+    {name:'Popular / Cross Sell / FBT', color:'recall', items:['全部直接读feature_trade + feature_product','Popular同时输出HP/PDP数组','Cross/FBT现场从规则重算blacklist','多处缺run_date上界']},
+    {name:'HP DNN · Training', color:'training', items:['原生Spark生成五张固定Parquet训练表','四路Recall形成全局label_smc','1%随机用户留出，20 epochs','记录accuracy、Recall@20、NDCG@20并注册PyFunc']},
+    {name:'PDP Wide&Deep · Training', color:'training', items:['商品覆盖过滤后共享input/tags/products/anchors','30天热销加权负采样，正负1:1','老客30 epochs、新客10 epochs','随机用户留出并记录binary accuracy/ROC AUC/PR AUC']},
+    {name:'HP DNN · Prediction', color:'ranking', items:['hp_scoring_feature由当前feature_trade与当日tag字典构造','model_batch_versions锁定MLflow版本','Ray CPU对manifest全部label_smc评分，OSS staging后Spark展开','不读取hp_candidate_smc']},
+    {name:'HP · Business Strategy', color:'strategy', items:['hp_ranking_score','四张Recall按用户合并成白名单','feature_product季节字段和is_new_product','最终Top80 recommend_list']},
+    {name:'PDP Existing · Prediction', color:'ranking', items:['四路候选：FBT/Cross/Popular/HP hybrid','feature_trade历史 + feature_product NEXT字段','Ray CPU Wide&Deep评分','策略做新品、category/矩阵配额、固定EC商品']},
+    {name:'PDP New · Prediction', color:'ranking', items:['feature_member去重画像','三路类目Recall','预测缺少训练时的tag_N_NEXT，相关manifest键补0','Ray CPU Wide&Deep评分与共享策略']},
+    {name:'无 repo 下游输出', color:'feature', items:['hp_candidate_smc','hot_business','hot_model','smc_department','department_hot_pdp','member_info','prediction_pdp_existing / prediction_pdp_new（可能供repo外系统）']}
+  ];
+
+  const risks = [
+    {sev:'高', color:'#b52d3d', title:'历史回跑仍存在时间穿越', text:'source_snapshot取源表每个key的最新版本，不限制<=run_date；feature_trade全量读取ec_sales_net；Top Tag、HP Popular、Cross Sell、FBT、Nearest只有下界或直接取最新。除部分训练样本外，历史run_date可能看到未来数据。'},
+    {sev:'高', color:'#b52d3d', title:'全量覆盖表无法复现旧训练日', text:'feature_member/product/trade、Recall均是带run_date列的单日全量snapshot并CREATE OR REPLACE。训练_snapshot要求run_date=model_date，但旧日期内容已被覆盖，除非依赖training_dataset_history中已冻结的物理位置。'},
+    {sev:'高', color:'#b52d3d', title:'Transaction IP不是交易时IP', text:'Transaction分支按customer_code dropDuplicates，无ip_time排序也无create_time as-of。同客户多个IP时选择不确定。'},
+    {sev:'高', color:'#b52d3d', title:'feature_product的SMC唯一契约可能直接失败', text:'PDP四规则分支union后执行require_unique(smc)。若多个分支同时命中或规则表产生重复，任务不会随机选类目，而是中止；需要明确一SMC一cate优先级或独立SMC×cate bridge。'},
+    {sev:'高', color:'#b52d3d', title:'动态tag_N存在语义漂移', text:'tag_index每日按当日tag名重新从0编号；tag_12在不同日期可能代表不同标签。feature_product/feature_trade schema与模型特征名虽然可对齐，但同名列的业务含义可能变化。'},
+    {sev:'高', color:'#b52d3d', title:'PDP新客存在明确的训练/预测特征偏差', text:'训练training_pdp_new_samples为候选商品生成tag_N_NEXT_0/1；预测pdp_new_scoring_feature明确不生成这些键，Ray按manifest统一补0。模型训练出的tag权重在线上无法按真实商品tag生效。'},
+    {sev:'高', color:'#b52d3d', title:'PDP老客当前订单可能放大候选行', text:'build_current_pdp_features的gender_row从当前订单每条商品明细直接select cust_id/gender，未dropDuplicates；多商品当前订单与用户特征Join后可能产生多行，再放大candidate与scoring表。'},
+    {sev:'中', color:'#a76608', title:'Nearest没有真正使用统一商品表做候选特征', text:'候选和anchor特征仍从每个SMC最新交易行抽取；无历史交易的在售商品无法成为候选，且属性可能是旧副本。建议直接从feature_product取商品特征。'},
+    {sev:'中', color:'#a76608', title:'Nearest tag列识别过宽', text:'nearest用字段名包含tag_判断标签列，会把tag_list_for_output等非one-hot字段加入距离；应严格匹配^tag_\\d+$。'},
+    {sev:'中', color:'#a76608', title:'User CF空SMC处理会污染相似度', text:'hp_user_history把空SMC统一替换为Unknown；多个用户会因Unknown形成虚假交集和热点倾斜。候选虽通常过不了库存过滤，相似度已被污染。'},
+    {sev:'中', color:'#a76608', title:'Item CF仍可能推荐已购商品', text:'候选聚合后没有与用户history做left_anti，代码注释也明确保留旧行为。'},
+    {sev:'中', color:'#a76608', title:'交易代表行不确定', text:'code+smc金额汇总后使用dropDuplicates选择代表行。一个订单同SMC包含多个SKU时，extention_code、交易IP等非聚合字段可能任取，进而影响SKU库存时间和days_since_putaway。'},
+    {sev:'中', color:'#a76608', title:'Hot Tag公式缺少业务依据', text:'hot_score=min(销量占比,1-销量占比)，90%占比得到0.1，偏好接近50%的标签；部门保留数round((销售额/最小销售额)^0.25×3)也缺少代码内依据说明。'},
+    {sev:'中', color:'#a76608', title:'两套blacklist实现可能漂移', text:'blacklist_cate_pairs落表供PDP候选/策略使用，但Cross Sell与FBT从原始规则现场重算另一套helper，具体price/dept规则实现并非同一函数。'},
+    {sev:'中', color:'#a76608', title:'PDP训练负样本与线上候选分布不同', text:'训练从anchor前30天热销商品按权重采负例；线上候选来自Popular/Cross Sell/FBT及HP hybrid。离线二分类指标不能直接代表线上候选排序质量。'},
+    {sev:'中', color:'#a76608', title:'模型验证不是时间外评估', text:'HP和PDP都按用户随机留出1%做验证，避免同用户跨集合但仍混合历史时期；指标不能证明未来月份或分布漂移下的效果，且sigmoid分数未做概率校准。'},
+    {sev:'中', color:'#a76608', title:'PDP老客预测有模型外的无效特征键', text:'预测配置把age_group、city_tier加入现有客户map，但训练PDP_CUSTOMER_COLUMNS不含这两项；manifest对未见键直接忽略。不会报错，但代码会让人误以为模型使用了它们。'},
+    {sev:'中', color:'#a76608', title:'first_on_board仍是有状态ledger', text:'它依赖上一版自身结果；首次初始化只能把当前库存和历史交易统一记为固定起始日，无法恢复真实首次上架日期。feature_product的is_new_product依赖这一口径。'},
+    {sev:'低', color:'#6d778b', title:'无下游物理表仍在生成', text:'hp_candidate_smc、hot_business、hot_model、smc_department、department_hot_pdp、member_info在本repo没有读取者。确认外部消费者后可删除生成任务和registry项。'},
+    {sev:'低', color:'#6d778b', title:'冗余/未生效配置', text:'HP/PDP strategy的table_fqns仍传first_on_board与new_product_manual，但共享新品逻辑只读取feature_product.is_new_product；other_features还保留未使用的first_seen参数和过时注释。'},
+    {sev:'低', color:'#6d778b', title:'多处显式缓存与目标架构不一致', text:'product_features、Recall和HP strategy大量persist/cache并通过count物化；虽然finally/unpersist覆盖了主要分支，但这与“子任务只读写物理表、不依赖长生命周期DataFrame缓存”的目标设计不同，也增加执行器内存与重复action成本。'},
+    {sev:'建议', color:'#12755f', title:'下一步重构重点', text:'统一所有特征/Recall的as-of run_date边界；让Nearest直接Join feature_product；固定tag字典；将SMC×cate_name拆成bridge；删除无下游表，并让训练直接复用同一全局候选构造函数。'}
+  ];
+
+  const layerLabel = {source:'外部源/规则',feature:'Common Features',recall:'Recall',training_hp:'Training · HP',training_shared:'Training · 共享/治理',training_pdp_existing:'Training · PDP 老客',training_pdp_new:'Training · PDP 新客',candidate:'Candidate Assembly',ranking_hp:'Prediction / Scoring · HP',ranking_pdp_existing:'Prediction / Scoring · PDP 老客',ranking_pdp_new:'Prediction / Scoring · PDP 新客',strategy:'Business Strategy'};
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
+  const contains = (obj, q) => JSON.stringify(obj).toLowerCase().includes(q.toLowerCase());
+
+  function setStats(){
+    const generated = tables.filter(x => !['source'].includes(x.layer)).length;
+    const external = tables.filter(x => x.status==='external').length;
+    const dead = tables.filter(x => x.status==='dead').length;
+    const vals = [[tables.length,'登记/分析表'],[external,'外部输入'],[generated,'repo生成表'],[fields.length,'字段/字段族'],[dead,'未发现repo下游']];
+    document.getElementById('stats').innerHTML = vals.map(([v,l])=>`<div class="stat"><strong>${v}</strong><span>${l}</span></div>`).join('');
+  }
+  const graphState = { nodes:[], edges:[], selected:null, scale:1, tx:0, ty:0, panning:false, dragging:null, pressedNode:null, moved:false, lastX:0, lastY:0, lastClickNode:null, lastClickAt:0 };
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const graphLayerOrder = ['source','feature','recall','training_hp','training_shared','training_pdp_existing','training_pdp_new','candidate','ranking_hp','ranking_pdp_existing','ranking_pdp_new','strategy'];
+  const graphColumns = [
+    ['source'],
+    ['feature'],
+    ['recall'],
+    ['training_hp','training_shared','training_pdp_existing','training_pdp_new'],
+    ['candidate'],
+    ['ranking_hp','ranking_pdp_existing','ranking_pdp_new'],
+    ['strategy']
+  ];
+  const graphColumnTitles = ['外部源 / 规则','Common Features','Recall','Model Training','Candidate Assembly','Prediction / Scoring','Business Strategy'];
+
+  function svgEl(name, attrs={}){
+    const el=document.createElementNS(SVG_NS,name);
+    Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,v));
+    return el;
+  }
+  function graphRelation(target){
+    return target.layer==='feature'?'Join / 派生':target.layer==='recall'?'Recall 输入':target.layer.startsWith('training_')?'训练输入':target.layer==='candidate'?'候选组装':target.layer.startsWith('ranking_')?'预测/评分':target.layer==='strategy'?'策略/输出':'读取';
+  }
+  function resolveInput(input, byId){
+    if(byId.has(input)) return input;
+    const candidates=[...byId.keys()].filter(id=>input.startsWith(id)).sort((a,b)=>b.length-a.length);
+    return candidates[0] || null;
+  }
+  function buildGraphData(){
+    const byId=new Map(tables.map(t=>[t.id,t]));
+    const edgeKeys=new Set();
+    const edges=[];
+    tables.forEach(target=>target.inputs.forEach(input=>{
+      const sourceId=resolveInput(input,byId);
+      if(!sourceId || sourceId===target.id) return;
+      const key=`${sourceId}→${target.id}`;
+      if(edgeKeys.has(key)) return;
+      edgeKeys.add(key); edges.push({source:sourceId,target:target.id,label:graphRelation(target)});
+    }));
+    const degree=new Map(tables.map(t=>[t.id,0]));
+    edges.forEach(e=>{degree.set(e.source,degree.get(e.source)+1);degree.set(e.target,degree.get(e.target)+1);});
+    const nodes=[];
+    graphColumns.forEach((layers,columnIndex)=>{
+      layers.forEach((layer,laneIndex)=>{
+        const group=tables.filter(t=>t.layer===layer);
+        if(!group.length) return;
+        const laneHeight=760/layers.length;
+        const laneTop=45+laneIndex*laneHeight;
+        const cols=group.length>10?2:(layers.length>1&&group.length>3?2:1), rows=Math.ceil(group.length/cols);
+        group.forEach((t,i)=>{
+          const col=i%cols, row=Math.floor(i/cols), band=laneHeight/(rows+1);
+          const offset=cols===1?0:(col===0?-55:55);
+          nodes.push({...t,x:105+columnIndex*245+offset,y:laneTop+band*(row+1),r:Math.min(32,19+Math.sqrt(degree.get(t.id)||0)*2.8)});
+        });
+      });
+    });
+    graphState.nodes=nodes; graphState.edges=edges;
+  }
+  function graphVisibleNode(node){
+    const scope=document.getElementById('graphScope').value;
+    const layerOn=document.querySelector(`#graphLayers input[value="${node.layer}"]`)?.checked ?? true;
+    if(!layerOn) return false;
+    if(scope==='core') return ['source','feature'].includes(node.layer);
+    if(scope==='model') return ['feature','recall','training_hp','training_shared','training_pdp_existing','training_pdp_new','candidate','ranking_hp','ranking_pdp_existing','ranking_pdp_new','strategy'].includes(node.layer);
+    return true;
+  }
+  function graphNeighbors(id){
+    const upstream=graphState.edges.filter(e=>e.target===id).map(e=>e.source);
+    const downstream=graphState.edges.filter(e=>e.source===id).map(e=>e.target);
+    return {upstream:[...new Set(upstream)],downstream:[...new Set(downstream)]};
+  }
+  function graphLineage(id){
+    const walk=direction=>{
+      const found=new Set(), queue=[id];
+      while(queue.length){
+        const current=queue.shift();
+        graphState.edges.forEach(e=>{
+          const next=direction==='up' && e.target===current ? e.source
+            : direction==='down' && e.source===current ? e.target : null;
+          if(next && next!==id && !found.has(next)){found.add(next);queue.push(next);}
+        });
+      }
+      return found;
+    };
+    return {upstream:walk('up'),downstream:walk('down')};
+  }
+  function graphLabelParts(id){
+    if(id.length<=20) return [id];
+    const mid=id.lastIndexOf('_',20);
+    return mid>7?[id.slice(0,mid),id.slice(mid+1)]:[id.slice(0,19)+'…'];
+  }
+  function renderGraph(){
+    const nodeLayer=document.getElementById('nodeLayer'), edgeLayer=document.getElementById('edgeLayer'), labelLayer=document.getElementById('edgeLabelLayer');
+    nodeLayer.replaceChildren(); edgeLayer.replaceChildren(); labelLayer.replaceChildren();
+    const visible=new Set(graphState.nodes.filter(graphVisibleNode).map(n=>n.id));
+    const selected=graphState.selected;
+    const lineage=selected?graphLineage(selected):{upstream:new Set(),downstream:new Set()};
+    const focus=new Set(selected?[selected,...lineage.upstream,...lineage.downstream]:[]);
+    const q=document.getElementById('graphSearch').value.trim().toLowerCase();
+    graphState.edges.filter(e=>visible.has(e.source)&&visible.has(e.target)).forEach(e=>{
+      const s=graphState.nodes.find(n=>n.id===e.source), t=graphState.nodes.find(n=>n.id===e.target);
+      const dx=t.x-s.x,dy=t.y-s.y,len=Math.max(1,Math.hypot(dx,dy));
+      const x1=s.x+dx/len*s.r,y1=s.y+dy/len*s.r,x2=t.x-dx/len*(t.r+7),y2=t.y-dy/len*(t.r+7);
+      const isUp=selected && e.target===selected;
+      const isDown=selected && e.source===selected;
+      const direct=isUp||isDown;
+      const indirectUp=selected && !direct && lineage.upstream.has(e.source) && lineage.upstream.has(e.target);
+      const indirectDown=selected && !direct && lineage.downstream.has(e.source) && lineage.downstream.has(e.target);
+      const related=direct||indirectUp||indirectDown;
+      const marker=isDown?'url(#lineageArrowDown)':isUp?'url(#lineageArrowUp)':indirectUp?'url(#lineageArrowIndirectUp)':indirectDown?'url(#lineageArrowIndirectDown)':selected?'url(#lineageArrowMuted)':'url(#lineageArrow)';
+      const path=svgEl('path',{d:`M ${x1} ${y1} L ${x2} ${y2}`,class:`graph-edge${direct?' active':''}${isUp?' upstream':''}${isDown?' downstream':''}${indirectUp?' indirect-upstream':''}${indirectDown?' indirect-downstream':''}${selected&&!related?' muted':''}`,'marker-end':marker});
+      edgeLayer.appendChild(path);
+      if(direct){
+        const text=svgEl('text',{x:(x1+x2)/2,y:(y1+y2)/2-6,class:'graph-edge-label','text-anchor':'middle'});
+        text.textContent=e.label; labelLayer.appendChild(text);
+      }
+    });
+    graphColumns.forEach((layers,columnIndex)=>{
+      if(!layers.some(layer=>graphState.nodes.some(n=>n.layer===layer&&visible.has(n.id)))) return;
+      const title=svgEl('text',{x:105+columnIndex*245,y:27,class:'graph-column-title'});
+      title.textContent=graphColumnTitles[columnIndex]; labelLayer.appendChild(title);
+    });
+    graphState.nodes.filter(n=>visible.has(n.id)).forEach(n=>{
+      const hit=q&&n.id.toLowerCase().includes(q);
+      const dim=(selected&&!focus.has(n.id))||(q&&!hit);
+      const g=svgEl('g',{class:`graph-node${n.id===selected?' selected':''}${lineage.upstream.has(n.id)?' upstream':''}${lineage.downstream.has(n.id)?' downstream':''}${dim?' dim':''}${hit?' search-hit':''}`,transform:`translate(${n.x} ${n.y})`,'data-graph-node':n.id});
+      const title=svgEl('title'); title.textContent=`${n.id} · ${layerLabel[n.layer]} · ${n.grain}`; g.appendChild(title);
+      g.appendChild(svgEl('circle',{r:n.r,fill:COLORS[n.layer]}));
+      const parts=graphLabelParts(n.id);
+      const text=svgEl('text',{y:n.r+17});
+      parts.forEach((p,i)=>{const span=svgEl('tspan',{x:0,dy:i===0?0:13});span.textContent=p;text.appendChild(span);});
+      g.appendChild(text); nodeLayer.appendChild(g);
+    });
+    applyGraphTransform(); updateGraphInspector();
+  }
+  function applyGraphTransform(){
+    document.getElementById('graphStage').setAttribute('transform',`translate(${graphState.tx} ${graphState.ty}) scale(${graphState.scale})`);
+  }
+  function fitGraph(){
+    const visible=graphState.nodes.filter(graphVisibleNode); if(!visible.length)return;
+    const surface=document.getElementById('graphSurface').getBoundingClientRect();
+    const minX=Math.min(...visible.map(n=>n.x-n.r-55)),maxX=Math.max(...visible.map(n=>n.x+n.r+55));
+    const minY=Math.min(5,...visible.map(n=>n.y-n.r-25)),maxY=Math.max(...visible.map(n=>n.y+n.r+35));
+    graphState.scale=Math.max(.32,Math.min(1.12,(surface.width-30)/(maxX-minX),(surface.height-30)/(maxY-minY)));
+    graphState.tx=(surface.width-(minX+maxX)*graphState.scale)/2;
+    graphState.ty=(surface.height-(minY+maxY)*graphState.scale)/2;
+    applyGraphTransform();
+  }
+  function updateGraphInspector(){
+    const box=document.getElementById('graphInspector'), id=graphState.selected;
+    if(!id){box.innerHTML='<div class="badges"><span class="badge gray">使用说明</span></div><h3>选择一张表</h3><p>单击后，直接上游和直接下游使用深蓝色、深红色高亮；间接血缘使用对应的浅色显示；无关连线显示为浅灰色。</p><div class="callout"><strong>建议先看</strong><code>feature_product</code>、<code>feature_trade</code>、<code>recall_user_cf</code>、<code>training_hp_labels</code>、<code>prediction_hp</code>。</div>';return;}
+    const t=tables.find(x=>x.id===id), nb=graphNeighbors(id), lineage=graphLineage(id);
+    const buttons=arr=>arr.length?arr.map(x=>`<button class="neighbor" type="button" data-select-node="${esc(x)}">${esc(x)}</button>`).join(''):'<span class="not-used">无</span>';
+    const allUp=[...lineage.upstream], allDown=[...lineage.downstream];
+    box.innerHTML=`<div class="badges">${badge(layerLabel[t.layer],t.layer)}${t.status==='dead'?badge('未发现repo下游','dead'):''}</div><h3 class="mono">${esc(t.id)}</h3><div class="lineage-key"><span style="--c:#3977c5"><i></i>直接上游 ${nb.upstream.length}</span><span style="--c:#cf506b"><i></i>直接下游 ${nb.downstream.length}</span></div><p>${esc(t.logic)}</p><dl class="meta"><dt>粒度</dt><dd>${esc(t.grain)}</dd><dt>全部上游</dt><dd>${allUp.length}</dd><dt>全部下游</dt><dd>${allDown.length}</dd><dt>代码</dt><dd class="mono">${esc(t.code)}</dd></dl><h4>直接上游</h4><div class="neighbor-list">${buttons(nb.upstream)}</div><h4>直接下游</h4><div class="neighbor-list">${buttons(nb.downstream)}</div><details><summary>查看全部上游（${allUp.length}）</summary><div class="neighbor-list">${buttons(allUp)}</div></details><details><summary>查看全部下游（${allDown.length}）</summary><div class="neighbor-list">${buttons(allDown)}</div></details><h4>完整详情</h4><button class="neighbor" type="button" data-open-detail="${esc(t.id)}">查看字段与 Join</button>`;
+  }
+  function selectGraphNode(id){graphState.selected=id;renderGraph();}
+  function setupGraph(){
+    buildGraphData();
+    document.getElementById('legend').innerHTML=Object.entries(layerLabel).map(([k,v])=>`<span style="--c:${COLORS[k]}"><i class="dot"></i>${v}</span>`).join('');
+    document.getElementById('graphLayers').innerHTML=graphLayerOrder.map(k=>`<label class="layer-toggle" style="--c:${COLORS[k]}"><input type="checkbox" value="${k}" checked><span>${layerLabel[k]}</span></label>`).join('');
+    renderGraph(); requestAnimationFrame(fitGraph);
+    document.getElementById('graphSearch').addEventListener('input',renderGraph);
+    document.getElementById('graphScope').addEventListener('change',()=>{renderGraph();fitGraph();});
+    document.getElementById('graphLayers').addEventListener('change',()=>{renderGraph();fitGraph();});
+    document.getElementById('graphFit').addEventListener('click',fitGraph);
+    document.getElementById('graphClear').addEventListener('click',()=>selectGraphNode(null));
+    const svg=document.getElementById('lineageGraph');
+    svg.addEventListener('wheel',e=>{
+      e.preventDefault(); const rect=svg.getBoundingClientRect(),mx=e.clientX-rect.left,my=e.clientY-rect.top;
+      const old=graphState.scale,next=Math.max(.3,Math.min(2.4,old*(e.deltaY<0?1.12:.89)));
+      graphState.tx=mx-(mx-graphState.tx)*next/old;graphState.ty=my-(my-graphState.ty)*next/old;graphState.scale=next;applyGraphTransform();
+    },{passive:false});
+    svg.addEventListener('pointerdown',e=>{
+      const node=e.target.closest('[data-graph-node]');
+      graphState.lastX=e.clientX;graphState.lastY=e.clientY;graphState.moved=false;
+      graphState.pressedNode=node?node.getAttribute('data-graph-node'):null;
+      if(node){graphState.dragging=graphState.pressedNode;}
+      else{graphState.panning=true;}
+      svg.setPointerCapture(e.pointerId);
+    });
+    svg.addEventListener('pointermove',e=>{
+      const dx=e.clientX-graphState.lastX,dy=e.clientY-graphState.lastY;if(Math.abs(dx)+Math.abs(dy)>2)graphState.moved=true;
+      if(graphState.dragging){const n=graphState.nodes.find(x=>x.id===graphState.dragging);n.x+=dx/graphState.scale;n.y+=dy/graphState.scale;renderGraph();}
+      else if(graphState.panning){graphState.tx+=dx;graphState.ty+=dy;applyGraphTransform();}
+      graphState.lastX=e.clientX;graphState.lastY=e.clientY;
+    });
+    svg.addEventListener('pointerup',e=>{
+      const pressed=graphState.pressedNode, moved=graphState.moved, now=Date.now();
+      graphState.dragging=null;graphState.panning=false;graphState.pressedNode=null;
+      try{svg.releasePointerCapture(e.pointerId)}catch(_){}
+      if(!moved && pressed){
+        if(graphState.lastClickNode===pressed && now-graphState.lastClickAt<350){
+          openDrawer(pressed);graphState.lastClickNode=null;graphState.lastClickAt=0;
+        }else{
+          selectGraphNode(pressed);graphState.lastClickNode=pressed;graphState.lastClickAt=now;
+        }
+      }else if(!moved && !pressed){
+        selectGraphNode(null);graphState.lastClickNode=null;graphState.lastClickAt=0;
+      }
+    });
+    document.getElementById('graphInspector').addEventListener('click',e=>{const s=e.target.closest('[data-select-node]'),d=e.target.closest('[data-open-detail]');if(s)selectGraphNode(s.dataset.selectNode);if(d)openDrawer(d.dataset.openDetail);});
+    window.addEventListener('resize',fitGraph);
+  }
+  function badge(text, color='gray'){ return `<span class="badge ${color}" style="--c:${COLORS[color]||color}">${esc(text)}</span>`; }
+  function renderTableCards(){
+    const q = document.getElementById('tableSearch').value.trim();
+    const layer = document.getElementById('tableLayer').value;
+    const use = document.getElementById('tableUse').value;
+    const filtered = tables.filter(t => (!q||contains(t,q)) && (!layer||t.layer===layer) && (!use || (use==='used'?t.status==='used':t.status===use)));
+    document.getElementById('tableCards').innerHTML = filtered.length ? filtered.map(t=>`<article class="table-card" data-id="${esc(t.id)}"><div class="badges">${badge(layerLabel[t.layer],t.layer)}${t.status==='dead'?badge('未发现下游','dead'):''}${t.status==='external'?badge('repo外部维护','gray'):''}</div><h3 class="mono">${esc(t.id)}</h3><p>${esc(t.logic)}</p><dl class="meta"><dt>粒度</dt><dd>${esc(t.grain)}</dd><dt>输入</dt><dd>${esc(t.inputs.join(', ')||'—')}</dd><dt>下游</dt><dd>${esc(t.consumers.join(', ')||'未发现')}</dd></dl></article>`).join('') : '<div class="empty">没有匹配的表</div>';
+  }
+  function cellUse(v){ return v==='—' ? '<span class="not-used">—</span>' : `<span class="${/未使用|未发现/.test(v)?'not-used':'used'}">${esc(v)}</span>`; }
+  function renderFields(){
+    const q=document.getElementById('fieldSearch').value.trim(), tab=document.getElementById('fieldTable').value, c=document.getElementById('fieldConsumer').value;
+    const hitConsumer = f => !c || (c==='recall'&&f.recall!=='—') || (c==='ranking'&&f.ranking!=='—') || (c==='prediction'&&f.prediction!=='—') || (c==='table'&&f.other!=='—') || (c==='none'&&[f.recall,f.ranking,f.prediction,f.other].every(x=>x==='—'||/未使用|未发现/.test(x)));
+    const rows=fields.filter(f=>(!q||contains(f,q))&&(!tab||f.table===tab)&&hitConsumer(f));
+    document.getElementById('fieldRows').innerHTML=rows.length?rows.map(f=>`<tr><td><strong class="mono">${esc(f.table)}.${esc(f.field)}</strong></td><td class="mono">${esc(f.source)}</td><td>${esc(f.logic)}</td><td>${cellUse(f.recall)}</td><td>${cellUse(f.ranking)}</td><td>${cellUse(f.prediction)}</td><td>${cellUse(f.other)}</td></tr>`).join(''):'<tr><td colspan="7" class="empty">没有匹配字段</td></tr>';
+  }
+  function renderJoins(){
+    const q=document.getElementById('joinSearch').value.trim(); const rows=joins.filter(j=>!q||contains(j,q));
+    document.getElementById('joinRows').innerHTML=rows.map(j=>`<tr><td class="mono"><strong>${esc(j.out)}</strong></td><td class="mono">${esc(j.left)}</td><td class="mono">${esc(j.right)}</td><td>${esc(j.type)}</td><td class="mono">${esc(j.key)}</td><td>${esc(j.purpose)}</td><td class="${j.risk==='—'?'not-used':'warning'}">${esc(j.risk)}</td></tr>`).join('');
+  }
+  function renderConsumers(){ document.getElementById('consumerGrid').innerHTML=consumers.map(c=>`<article class="consumer"><div class="badges">${badge(c.color==='training'?'Training':c.color==='ranking'?'Prediction / Scoring':c.color==='strategy'?'Business Strategy':c.color==='recall'?'Recall':'其他',c.color)}</div><h3>${esc(c.name)}</h3><ul>${c.items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></article>`).join(''); }
+  function renderRisks(){ document.getElementById('riskGrid').innerHTML=risks.map(r=>`<article class="risk" style="--c:${r.color}"><div class="badges"><span class="badge" style="--c:${r.color}">${esc(r.sev)}</span></div><h3>${esc(r.title)}</h3><p>${esc(r.text)}</p></article>`).join(''); }
+  function openDrawer(id){
+    const t=tables.find(x=>x.id===id); if(!t)return;
+    document.getElementById('drawerBadges').innerHTML=badge(layerLabel[t.layer],t.layer)+(t.status==='dead'?badge('未发现repo下游','dead'):'');
+    document.getElementById('drawerTitle').textContent=t.id;
+    const fs=fields.filter(f=>f.table===t.id);
+    const js=joins.filter(j=>j.out===t.id || (t.id.startsWith('feature_trade')&&j.out==='feature_trade*'));
+    document.getElementById('drawerBody').innerHTML=`<dl class="meta"><dt>层级</dt><dd>${esc(layerLabel[t.layer])}</dd><dt>粒度</dt><dd>${esc(t.grain)}</dd><dt>代码</dt><dd class="mono">${esc(t.code)}</dd><dt>输入</dt><dd>${esc(t.inputs.join(', ')||'—')}</dd><dt>下游</dt><dd>${esc(t.consumers.join(', ')||'未发现 repo 内消费者')}</dd></dl><h3>加工逻辑</h3><div class="logic">${esc(t.logic)}</div><h3>字段血缘（${fs.length}）</h3>${fs.length?`<div class="data-table-wrap"><table><thead><tr><th>字段</th><th>来源</th><th>逻辑</th></tr></thead><tbody>${fs.map(f=>`<tr><td class="mono">${esc(f.field)}</td><td class="mono">${esc(f.source)}</td><td>${esc(f.logic)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="not-used">此表在页面中只登记了表级血缘；通常是外部规则表或终态表。</p>'}<h3>Join（${js.length}）</h3>${js.length?`<ul>${js.map(j=>`<li><code>${esc(j.left)}</code> ${esc(j.type)} <code>${esc(j.right)}</code> on <code>${esc(j.key)}</code> — ${esc(j.purpose)}</li>`).join('')}</ul>`:'<p class="not-used">未登记直接 Join。</p>'}`;
+    document.getElementById('drawer').classList.add('open'); document.getElementById('drawer').setAttribute('aria-hidden','false');
+  }
+  function closeDrawer(){ document.getElementById('drawer').classList.remove('open'); document.getElementById('drawer').setAttribute('aria-hidden','true'); }
+
+  document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===b.dataset.view));}));
+  document.addEventListener('click',e=>{const card=e.target.closest('[data-id]'); if(card) openDrawer(card.dataset.id);});
+  document.getElementById('drawerClose').addEventListener('click',closeDrawer);
+  document.getElementById('drawer').addEventListener('click',e=>{if(e.target.id==='drawer')closeDrawer();});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDrawer();});
+  ['tableSearch','tableLayer','tableUse'].forEach(id=>document.getElementById(id).addEventListener('input',renderTableCards));
+  ['fieldSearch','fieldTable','fieldConsumer'].forEach(id=>document.getElementById(id).addEventListener('input',renderFields));
+  document.getElementById('joinSearch').addEventListener('input',renderJoins);
+
+  document.getElementById('tableLayer').innerHTML += Object.entries(layerLabel).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+  document.getElementById('fieldTable').innerHTML += [...new Set(fields.map(f=>f.table))].sort().map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
+  setStats(); setupGraph(); renderTableCards(); renderFields(); renderJoins(); renderConsumers(); renderRisks();
+  </script>
+</body>
+</html>

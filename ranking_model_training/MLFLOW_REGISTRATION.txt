@@ -1,0 +1,79 @@
+MLflow training and registration contract
+========================================
+Future training runs only; historical runs and registered versions are not rewritten.
+
+Metrics
+- HP keeps loss/accuracy/val_loss/val_accuracy and adds recall_at_20, ndcg_at_20
+  plus their validation equivalents. Ranking metrics are macro averages over
+  rows with positive labels; zero-positive rows do not enter their denominators.
+  The existing random user holdout is retained (1% by default), now seeded at 42.
+- PDP adds binary_accuracy, roc_auc and pr_auc alongside loss, with all four val_
+  counterparts. Distinct users are sorted then randomly split with seed 42:
+  ceil(1% of users) validation, remaining users train. Every user remains on one side.
+  The 100 suffix groups remain transport shards only; neither suffix nor row order
+  determines validation membership. Unicode IDs in NPZ shards support the split.
+  Old shards without cust_ids must be re-exported; no fallback to row-level split. The network architecture and sampling rules
+  are unchanged; training now excludes validation users.
+- These are sampled-data holdout metrics, not an out-of-time evaluation or
+  calibrated population conversion probability. HP ranking metrics evaluate
+  the model output catalog, not the final business-filtered recommendation list.
+- Metrics are uploaded per epoch from CSV after training, not streamed live.
+  PDP existing/new default epochs remain 30/10. HP remains 20.
+- training_logs/evaluation_protocol.json records actual split counts and rules.
+
+Canonical PyFunc input contract
+- HP: float32 ndarray (N, F), ordered exactly by manifest.feature_names.
+  Output: float32 (N, L), ordered by manifest.label_smc.
+- PDP: dict with wide/deep float32 ndarrays (N, W)/(N, D), ordered by manifest
+  wide_names/deep_names; same row count and alignment in both. Output (N, 1).
+- Registered PyFunc calls should use these canonical arrays/dictionaries;
+  do not rely on the old wrapper accepting arbitrary DataFrame column order.
+  Signature dimensions are derived from the version's own manifest.
+
+Registry metadata
+- Generic registered-model description documents its use and input/output.
+- Exact version description and tags include model/date, environment, dataset
+  batch, snapshot date, sample count when supplied, code hash, dependencies,
+  model checksum, validation protocol and uncalibrated-score semantics.
+- Run description and tags are also populated. Registration uses the returned
+  artifact URI and exact returned model-version number, never a latest lookup.
+- Metadata/registry errors propagate, avoiding silently claiming complete
+  registration when description/tags could not be applied.
+
+Deployment/validation
+Sync the entire src/tasks/ranking_model_training directory, including both helps
+files and multilabel_model/model_train/steps.py. Restart an old Notebook kernel
+before importing changed code. Keep the existing Python 3.11 / TF 2.15.1 /
+Keras 2.15.0 training environment. Ray distribution includes these changes.
+No existing model version is modified by deployment alone.
+
+Local contract tests:
+python -m unittest src.tests.tasks.test_mlflow_training_contract src.tests.tasks.test_model_registration src.tests.tasks.test_ranking_training_refactor src.tests.tasks.test_hp_shards
+The native model save/load/MLflow signature roundtrip test skips when dependencies
+are absent. Run that test in a compatible environment before production use.
+
+Registry version-list tags are limited to model_kind, run_date and environment.
+DAG ENV defaults to dev; the manual env override changes MLflow metadata and
+selection only. Database ENVIRONMENT remains a separate setting.
+After the training Run closes successfully, its environment Alias is assigned to
+the greatest (run_date, numeric version) among READY versions with FINISHED Runs
+in that environment. Old-date backfills cannot roll the Alias back. Prediction
+freezes the environment Alias to a concrete version before scoring.
+Historical model_date tags can still supply dates; an explicit environment tag
+is required. Untagged historical versions are not assigned an environment.
+Detailed provenance remains on the training Run and in the description.
+Existing version tags are not automatically rewritten by deployment alone.
+Public DAG/training/prediction date input is run_date only; legacy dataset history
+and artifact metadata names may retain model_date for file/schema compatibility.
+
+PDP historical product coverage (legacy-compatible intent):
+Before constructing order anchors, next-order targets or negative candidates,
+retain only trade lines whose source SMC exists in the batch product dimension.
+A partially missing order retains its matched lines; an entirely unmatched order
+disappears from the training input. A product with null descriptive attributes
+is retained when its SMC exists. No stock/recommendability restriction is added.
+Missing lines are audited at training/staging/pdp_preparation/pdp_shared/
+<shared_batch_id>/missing_product_trade. Business feature_trade is not modified.
+The post-join sample count and positive/negative balance checks remain enabled.
+Both PDP models share the filtered input and rebuilt anchors. Re-run preparation;
+old samples/anchors cannot be reused with the changed preparation code hash.

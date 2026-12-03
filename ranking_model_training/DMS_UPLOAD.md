@@ -96,21 +96,20 @@ HP_REUSE_BATCH_ID = "20261108_日志中的实际UUID"
 `TRAIN_STAGE="all"` 为完整流程；`HP_REUSE_BATCH_ID=""` 表示新建独立批次。
 `HP_SAMPLE_ENGINE="pandas"` 可使用旧算法做对照；此路径和 PDP 仅支持 `TRAIN_STAGE="all"`。
 
-使用以下固定表名，每次准备数据全量覆盖；日期和 batch_id 保存在 ready 表内容中，不放在表名中：
+使用以下四个固定 HP 表名，每次准备数据全量覆盖；日期、batch_id 和完成状态保存在 training_dataset_history 中，不放在表名中：
 
 | 表名 | 内容 |
 | --- | --- |
 | `training_hp_input` | 本批使用的窄交易输入快照 |
-| `training_hp_tags` | 本批标签字典源表 |
 | `training_hp_labels` | 已按库存和商品表过滤的模型输出商品集合 |
 | `training_hp_features` | 每位训练用户的历史特征和下一单商品 |
 | `training_hp_samples` | 用户特征和最终正标签数组 |
-| `training_hp_ready` | 样本校验完成标记、行数、特征数、代码指纹和会话时区 |
 
 表名、库和 Parquet 存储格式由配置控制；保持稀疏 map/array，不展开数千个物理列。
 输入表没有日期字段时仍读取当前数据，指定过去的日期不会恢复过去的数据；同一次准备中
 各源表分别物化，要求上游写入已经完成，不保证跨表的原子历史快照。
-每次生成前先将 ready.status 写成 preparing，校验通过后写成 ready；生成失败时禁止复用旧完成标记。
+每次生成前向历史表追加 preparing，校验通过追加 ready，失败追加 failed；复用时校验代码、日期、状态和时区。
+HP 不再读取 product_hot_tags 或生成 training_hp_tags；PDP 的共享 training_pdp_tags 保留。
 同一套固定表只能串行准备和读取，不能同时运行两个覆盖任务。
 固定表使用外部 Parquet LOCATION：先在 `HP_TRAINING_DATA_URI` 下写完新数据，
 再替换同名表的元数据，避免 DMS 保留托管表目录导致 LOCATION_ALREADY_EXISTS。
